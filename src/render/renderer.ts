@@ -1,0 +1,1079 @@
+import type { DifficultySettings } from '../music/difficulty';
+import { BEATS_PER_BAR, type StaffNote } from '../music/generator';
+import {
+  type Alter,
+  type Clef,
+  diatonicIndex,
+  isBlackKey,
+  keySignaturePositions,
+  ledgerLines,
+  midiLabel,
+  pitchFromDiatonic,
+  pitchLabel,
+  pitchToMidi,
+  spellMidi,
+  staffPosition,
+} from '../music/theory';
+import type { EventState, GameSession, Judgment, SessionEvent } from '../game/session';
+import type { InputHub } from '../input/inputHub';
+import { GLYPH, drawGlyph } from './glyphs';
+
+export interface RenderOptions {
+  noteNames: 'never' | 'mistakes' | 'always';
+  keyHints: boolean;
+  showPiano: boolean;
+  zoom: number;
+  pianoRange: [number, number];
+  /** Height reserved at the top for the DOM HUD. */
+  hudHeight: number;
+}
+
+const COLOR = {
+  paper: '#fbf7ee',
+  staff: '#4d4963',
+  ink: '#1f1c2e',
+  target: '#2563eb',
+  perfect: '#0f9f6e',
+  great: '#1d8fb0',
+  good: '#7d8f2a',
+  miss: '#d93b30',
+  gold: '#f5b301',
+} as const;
+
+const JUDGMENT_COLOR: Record<Judgment, string> = {
+  perfect: COLOR.perfect,
+  great: COLOR.great,
+  good: COLOR.good,
+  miss: COLOR.miss,
+};
+
+const JUDGMENT_TEXT: Record<Judgment, string> = { perfect: 'PERFECT', great: 'GREAT', good: 'GOOD', miss: 'MISS' };
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface StaffGeometry {
+  clef: Clef;
+  top: number;
+  bottom: number;
+}
+
+interface PianoKey {
+  midi: number;
+  rect: Rect;
+  black: boolean;
+}
+
+interface Layout {
+  paper: Rect;
+  /** Staff space (distance between two staff lines) in CSS px. */
+  s: number;
+  staves: StaffGeometry[];
+  clefX: number;
+  keySigX: number;
+  timeSigX: number;
+  headerRight: number;
+  hitX: number;
+  pxPerBeat: number;
+  piano: Rect | null;
+  keys: PianoKey[];
+}
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  size: number;
+}
+
+interface FloatingText {
+  text: string;
+  x: number;
+  y: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  size: number;
+  /** Big centered banner with a pop-in scale animation. */
+  banner: boolean;
+}
+
+interface Ring {
+  x: number;
+  y: number;
+  r: number;
+  vr: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface Ghost {
+  midi: number;
+  clef: Clef;
+  beat: number;
+  life: number;
+  maxLife: number;
+}
+
+type BeamRole = { role: 'none' | 'flag' } | { role: 'first' | 'second'; partner: EventState };
+
+/** Keyboard range to draw: covers the difficulty's notes, at least three octaves, whole octaves from C. */
+export function pianoRangeFor(settings: DifficultySettings): [number, number] {
+  const ranges =
+    settings.clefMode === 'grand'
+      ? [settings.trebleRange, settings.bassRange]
+      : [settings.clefMode === 'treble' ? settings.trebleRange : settings.bassRange];
+  const lowest = Math.min(...ranges.map((r) => pitchToMidi(pitchFromDiatonic(r[0])))) - 1;
+  const highest = Math.max(...ranges.map((r) => pitchToMidi(pitchFromDiatonic(r[1])))) + 1;
+  const center = (lowest + highest) / 2;
+  let low = Math.floor(lowest / 12) * 12;
+  let high = Math.ceil(highest / 12) * 12;
+  // Grow on whichever side keeps the music closest to the middle of the keyboard.
+  while (high - low < 36) {
+    if (center - low < high - center) low -= 12;
+    else high += 12;
+  }
+  return [Math.max(21, low), Math.min(108, high)];
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Draws the scrolling score, hit line, effects and on-screen piano onto a canvas. */
+export class GameRenderer {
+  private readonly ctx: CanvasRenderingContext2D;
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+  private layout!: Layout;
+  private particles: Particle[] = [];
+  private texts: FloatingText[] = [];
+  private rings: Ring[] = [];
+  private ghosts: Ghost[] = [];
+  private shake = 0;
+  private hitPulse = 0;
+  private beatPulse = 0;
+  private clock = 0;
+  private readonly keyFlash = new Map<number, { color: string; time: number }>();
+  private readonly pointerKeys = new Map<number, number>();
+  private readonly resizeObserver: ResizeObserver;
+  private readonly unsubscribe: () => void;
+  private readonly unsubscribeHub: () => void;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly session: GameSession,
+    private readonly hub: InputHub,
+    private readonly options: RenderOptions,
+  ) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is not available');
+    this.ctx = ctx;
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas);
+    this.resize();
+    this.unsubscribe = session.on((event) => this.onSessionEvent(event));
+    // Subscribed before the game controller, so a fresh press clears the old colour before it is judged.
+    this.unsubscribeHub = hub.subscribe({ noteOn: (e) => this.keyFlash.delete(e.midi) });
+    canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerUp);
+  }
+
+  destroy(): void {
+    this.resizeObserver.disconnect();
+    this.unsubscribe();
+    this.unsubscribeHub();
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('pointermove', this.onPointerMove);
+    this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerUp);
+    for (const midi of this.pointerKeys.values()) this.hub.noteOff(midi, 'pointer');
+    this.pointerKeys.clear();
+  }
+
+  resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.width = Math.max(1, rect.width);
+    this.height = Math.max(1, rect.height);
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.layout = this.computeLayout();
+  }
+
+  private computeLayout(): Layout {
+    const grand = this.session.source.clefs.length === 2;
+    const margin = 12;
+    const pianoH = this.options.showPiano ? clamp(this.height * 0.17, 56, 120) : 0;
+    const top = this.options.hudHeight;
+    const available = Math.max(80, this.height - top - pianoH - margin - (pianoH ? 10 : 0));
+    const units = grand ? 25 : 15;
+    const s = clamp(available / units, 6, grand ? 22 : 26);
+    // Trim the paper to the music so the staff isn't lost in a sea of cream on tall screens.
+    const paperH = Math.min(available, s * (units + 2));
+    const paper: Rect = { x: margin, y: top + (available - paperH) / 2, w: this.width - margin * 2, h: paperH };
+    const mid = paper.y + paper.h / 2;
+    const staves: StaffGeometry[] = grand
+      ? [
+          { clef: 'treble', top: mid - 7.5 * s, bottom: mid - 3.5 * s },
+          { clef: 'bass', top: mid + 3.5 * s, bottom: mid + 7.5 * s },
+        ]
+      : [{ clef: this.session.source.clefs[0], top: mid - 2 * s, bottom: mid + 2 * s }];
+    const clefX = paper.x + 1.4 * s;
+    const keySigX = clefX + 3.4 * s;
+    const keyCount = Math.abs(this.session.source.key.fifths);
+    const timeSigX = keySigX + keyCount * 1.05 * s + (keyCount ? 0.7 * s : 0);
+    const headerRight = timeSigX + 2.4 * s;
+    const hitX = headerRight + 3.6 * s;
+    const pxPerBeat = clamp(s * 7, 48, 160) * this.options.zoom;
+    const piano: Rect | null = pianoH
+      ? { x: margin, y: this.height - pianoH - margin / 2, w: this.width - margin * 2, h: pianoH }
+      : null;
+    return {
+      paper,
+      s,
+      staves,
+      clefX,
+      keySigX,
+      timeSigX,
+      headerRight,
+      hitX,
+      pxPerBeat,
+      piano,
+      keys: piano ? this.layoutKeys(piano) : [],
+    };
+  }
+
+  private layoutKeys(piano: Rect): PianoKey[] {
+    const [low, high] = this.options.pianoRange;
+    const whites: number[] = [];
+    for (let m = low; m <= high; m++) if (!isBlackKey(m)) whites.push(m);
+    const kw = piano.w / whites.length;
+    const keys: PianoKey[] = whites.map((midi, i) => ({
+      midi,
+      black: false,
+      rect: { x: piano.x + i * kw, y: piano.y, w: kw, h: piano.h },
+    }));
+    const bw = kw * 0.6;
+    for (let m = low; m <= high; m++) {
+      if (!isBlackKey(m)) continue;
+      const leftWhite = whites.indexOf(m - 1);
+      if (leftWhite < 0) continue;
+      keys.push({ midi: m, black: true, rect: { x: piano.x + (leftWhite + 1) * kw - bw / 2, y: piano.y, w: bw, h: piano.h * 0.62 } });
+    }
+    return keys;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Geometry helpers
+  // ---------------------------------------------------------------------------
+
+  private staff(clef: Clef): StaffGeometry {
+    return this.layout.staves.find((st) => st.clef === clef) ?? this.layout.staves[0];
+  }
+
+  private yOf(clef: Clef, position: number): number {
+    return this.staff(clef).bottom - (position * this.layout.s) / 2;
+  }
+
+  private xOf(beat: number): number {
+    return this.layout.hitX + (beat - this.session.beat) * this.layout.pxPerBeat;
+  }
+
+  private positionOf(note: StaffNote): number {
+    return staffPosition(diatonicIndex(note.pitch), note.clef);
+  }
+
+  private get systemTop(): number {
+    return this.layout.staves[0].top;
+  }
+
+  private get systemBottom(): number {
+    return this.layout.staves[this.layout.staves.length - 1].bottom;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Session feedback -> effects
+  // ---------------------------------------------------------------------------
+
+  private onSessionEvent(event: SessionEvent): void {
+    const L = this.layout;
+    const s = L.s;
+    switch (event.type) {
+      case 'hit': {
+        const x = this.xOf(event.state.event.beat);
+        const color = JUDGMENT_COLOR[event.judgment];
+        for (const note of event.state.event.notes) {
+          const y = this.yOf(note.clef, this.positionOf(note));
+          this.burst(x, y, color, event.judgment === 'perfect' ? 16 : 10);
+          this.rings.push({ x, y, r: s * 0.6, vr: s * 9, life: 380, maxLife: 380, color });
+          this.keyFlash.set(note.midi, { color, time: this.clock });
+        }
+        this.texts.push(this.floatText(JUDGMENT_TEXT[event.judgment], L.hitX, this.systemTop - 2.6 * s, color, s * 1.25));
+        this.texts.push(this.floatText(`+${event.points}`, L.hitX + 4.2 * s, this.systemTop - 2.4 * s, '#6b5cff', s * 0.95));
+        this.hitPulse = 1;
+        break;
+      }
+      case 'partial': {
+        const note = event.state.event.notes.find((n) => n.midi === event.midi) ?? event.state.event.notes[0];
+        const x = this.xOf(event.state.event.beat);
+        const y = this.yOf(note.clef, this.positionOf(note));
+        this.rings.push({ x, y, r: s * 0.5, vr: s * 6, life: 260, maxLife: 260, color: COLOR.perfect });
+        this.keyFlash.set(event.midi, { color: COLOR.perfect, time: this.clock });
+        break;
+      }
+      case 'miss': {
+        this.texts.push(this.floatText('MISS', L.hitX, this.systemTop - 2.6 * s, COLOR.miss, s * 1.25));
+        this.shake = 7;
+        break;
+      }
+      case 'wrong': {
+        this.keyFlash.set(event.midi, { color: COLOR.miss, time: this.clock });
+        this.shake = Math.max(this.shake, 4);
+        const preferFlats = this.session.source.key.fifths < 0;
+        this.texts.push(
+          this.floatText(`✗ ${pitchLabel(spellMidi(event.midi, preferFlats))}`, L.hitX, this.systemBottom + 3.4 * s, COLOR.miss, s * 1.05),
+        );
+        const target = event.target;
+        let clef: Clef = this.session.source.clefs.length === 2 ? (event.midi >= 60 ? 'treble' : 'bass') : this.session.source.clefs[0];
+        if (target && target.event.notes.length) {
+          const closest = target.event.notes.reduce((a, b) => (Math.abs(a.midi - event.midi) <= Math.abs(b.midi - event.midi) ? a : b));
+          clef = closest.clef;
+        }
+        const beat = target ? target.event.beat : this.session.beat;
+        this.ghosts.push({ midi: event.midi, clef, beat, life: 900, maxLife: 900 });
+        break;
+      }
+      case 'combo': {
+        this.texts.push(this.banner(`${event.combo} COMBO!`, '#7c3aed'));
+        break;
+      }
+      case 'flowReady': {
+        this.texts.push(this.floatText('FLOW READY — press the pedal!', L.hitX + 10 * s, this.systemTop - 2.6 * s, '#b7791f', s * 1.0));
+        break;
+      }
+      case 'flowStart': {
+        this.texts.push(this.banner('FLOW ×2', '#d97706'));
+        const cy = (this.systemTop + this.systemBottom) / 2;
+        for (let i = 0; i < 3; i++) {
+          this.rings.push({ x: L.hitX, y: cy, r: s * (1 + i), vr: s * (30 + i * 12), life: 700, maxLife: 700, color: COLOR.gold });
+        }
+        this.burst(L.hitX, cy, COLOR.gold, 40);
+        break;
+      }
+      case 'tempo': {
+        this.texts.push(this.banner(`TEMPO UP · ${event.bpm} BPM`, '#dc2626'));
+        break;
+      }
+      case 'tick': {
+        this.beatPulse = event.beat % BEATS_PER_BAR === 0 ? 1 : 0.6;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private floatText(text: string, x: number, y: number, color: string, size: number): FloatingText {
+    return { text, x, y, vy: -0.03, life: 800, maxLife: 800, color, size, banner: false };
+  }
+
+  private banner(text: string, color: string): FloatingText {
+    const L = this.layout;
+    return {
+      text,
+      x: L.paper.x + L.paper.w / 2,
+      y: (this.systemTop + this.systemBottom) / 2,
+      vy: 0,
+      life: 1300,
+      maxLife: 1300,
+      color,
+      size: L.s * 3,
+      banner: true,
+    };
+  }
+
+  private burst(x: number, y: number, color: string, count: number): void {
+    const s = this.layout.s;
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (0.05 + Math.random() * 0.25) * s * 0.1;
+      const life = 350 + Math.random() * 400;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.05 * s * 0.1,
+        life,
+        maxLife: life,
+        color,
+        size: s * (0.12 + Math.random() * 0.22),
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Frame
+  // ---------------------------------------------------------------------------
+
+  frame(dtMs: number): void {
+    this.clock += dtMs;
+    this.updateEffects(dtMs);
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+    ctx.save();
+    if (this.shake > 0.2) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
+    this.drawPaper();
+    ctx.save();
+    this.paperPath();
+    ctx.clip();
+    this.drawStaffLines(this.layout.paper.x, this.layout.paper.x + this.layout.paper.w);
+    this.drawHitLine();
+    this.drawMusic();
+    this.drawHeader();
+    this.drawEffects();
+    this.drawCountIn();
+    ctx.restore();
+    ctx.restore();
+    this.drawBanners();
+    if (this.layout.piano) this.drawPiano(this.layout.piano);
+  }
+
+  private updateEffects(dt: number): void {
+    const gravity = this.layout.s * 0.0009;
+    for (const p of this.particles) {
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += gravity * dt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    for (const t of this.texts) {
+      t.life -= dt;
+      t.y += t.vy * dt;
+    }
+    this.texts = this.texts.filter((t) => t.life > 0);
+    for (const r of this.rings) {
+      r.life -= dt;
+      r.r += (r.vr * dt) / 1000;
+    }
+    this.rings = this.rings.filter((r) => r.life > 0);
+    for (const g of this.ghosts) g.life -= dt;
+    this.ghosts = this.ghosts.filter((g) => g.life > 0);
+    this.shake *= Math.pow(0.0025, dt / 1000);
+    this.hitPulse *= Math.pow(0.004, dt / 1000);
+    this.beatPulse *= Math.pow(0.002, dt / 1000);
+  }
+
+  private paperPath(): void {
+    const { x, y, w, h } = this.layout.paper;
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y, w, h, 14);
+  }
+
+  private drawPaper(): void {
+    const ctx = this.ctx;
+    ctx.save();
+    if (this.session.flowActive) {
+      ctx.shadowColor = `rgba(245, 179, 1, ${0.55 + 0.25 * Math.sin(this.clock / 120)})`;
+      ctx.shadowBlur = 34;
+    } else {
+      ctx.shadowColor = 'rgba(0,0,0,0.35)';
+      ctx.shadowBlur = 24;
+    }
+    ctx.shadowOffsetY = 6;
+    this.paperPath();
+    ctx.fillStyle = COLOR.paper;
+    ctx.fill();
+    ctx.restore();
+    if (this.session.flowActive) {
+      ctx.save();
+      this.paperPath();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = COLOR.gold;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawStaffLines(fromX: number, toX: number): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    ctx.strokeStyle = COLOR.staff;
+    ctx.lineWidth = Math.max(1, s * 0.08);
+    ctx.beginPath();
+    for (const staff of this.layout.staves) {
+      for (let i = 0; i < 5; i++) {
+        const y = Math.round(staff.top + i * s) + 0.5;
+        ctx.moveTo(Math.max(fromX, this.layout.paper.x + 0.8 * s), y);
+        ctx.lineTo(Math.min(toX, this.layout.paper.x + this.layout.paper.w - 0.8 * s), y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  private drawHitLine(): void {
+    const ctx = this.ctx;
+    const L = this.layout;
+    const s = L.s;
+    const top = this.systemTop - 3.2 * s;
+    const bottom = this.systemBottom + 3.2 * s;
+    const flow = this.session.flowActive;
+    const pulse = Math.max(this.hitPulse, this.beatPulse * 0.6);
+    const rgb = flow ? '245, 179, 1' : '37, 99, 235';
+    const halfWidth = s * (0.9 + pulse * 0.35);
+    const gradient = ctx.createLinearGradient(L.hitX - halfWidth, 0, L.hitX + halfWidth, 0);
+    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+    gradient.addColorStop(0.5, `rgba(${rgb}, ${0.12 + pulse * 0.2})`);
+    gradient.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(L.hitX - halfWidth, top, halfWidth * 2, bottom - top);
+    ctx.strokeStyle = `rgba(${rgb}, ${0.45 + pulse * 0.4})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(L.hitX, top);
+    ctx.lineTo(L.hitX, bottom);
+    ctx.stroke();
+  }
+
+  private drawMusic(): void {
+    const ctx = this.ctx;
+    const L = this.layout;
+    const s = L.s;
+    const left = L.headerRight;
+    const right = L.paper.x + L.paper.w;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, L.paper.y, right - left, L.paper.h);
+    ctx.clip();
+
+    // Barlines
+    const beatAtLeft = this.session.beat - (L.hitX - left) / L.pxPerBeat;
+    const beatAtRight = this.session.beat + (right - L.hitX) / L.pxPerBeat;
+    const totalBars = this.session.config.bars;
+    const barOffset = Math.min(0.36 * L.pxPerBeat, 2.6 * s);
+    ctx.strokeStyle = COLOR.staff;
+    for (let bar = Math.max(1, Math.floor(beatAtLeft / BEATS_PER_BAR)); bar * BEATS_PER_BAR <= beatAtRight + 1; bar++) {
+      if (totalBars !== null && bar > totalBars) break;
+      const final = totalBars !== null && bar === totalBars;
+      const x = this.xOf(bar * BEATS_PER_BAR) - (final ? 0 : barOffset);
+      ctx.lineWidth = Math.max(1, s * 0.1);
+      ctx.beginPath();
+      ctx.moveTo(x, this.systemTop);
+      ctx.lineTo(x, this.systemBottom);
+      ctx.stroke();
+      if (final) {
+        ctx.lineWidth = s * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(x + s * 0.6, this.systemTop);
+        ctx.lineTo(x + s * 0.6, this.systemBottom);
+        ctx.stroke();
+      }
+    }
+
+    // Notes
+    const events = this.session.events;
+    for (let i = Math.max(0, this.session.firstPendingIndex - 48); i < events.length; i++) {
+      const x = this.xOf(events[i].event.beat);
+      if (x > right + 3 * s) break;
+      if (x < left - L.pxPerBeat) continue;
+      this.drawEvent(events[i], i, x);
+    }
+    this.drawGhosts();
+    ctx.restore();
+
+    // Fade notes in at the right edge.
+    const fade = ctx.createLinearGradient(right - 4 * s, 0, right, 0);
+    fade.addColorStop(0, 'rgba(251, 247, 238, 0)');
+    fade.addColorStop(1, 'rgba(251, 247, 238, 1)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(right - 4 * s, L.paper.y, 4 * s, L.paper.h);
+  }
+
+  private noteColor(state: EventState, note: StaffNote, isTarget: boolean): string {
+    if (state.status === 'hit' && state.judgment) return JUDGMENT_COLOR[state.judgment];
+    if (state.status === 'missed') return COLOR.miss;
+    if (state.matched.has(note.midi)) return COLOR.perfect;
+    if (state.lastMistakeMs !== null && this.session.timeMs - state.lastMistakeMs < 350) return COLOR.miss;
+    return isTarget ? COLOR.target : COLOR.ink;
+  }
+
+  private eventColor(state: EventState, isTarget: boolean): string {
+    if (state.status === 'hit' && state.judgment) return JUDGMENT_COLOR[state.judgment];
+    if (state.status === 'missed') return COLOR.miss;
+    return isTarget ? COLOR.target : COLOR.ink;
+  }
+
+  private beamRole(index: number, clef: Clef): BeamRole {
+    const events = this.session.events;
+    const event = events[index].event;
+    if (event.duration !== 0.5) return { role: 'none' };
+    const hasClef = (state: EventState) => state.event.notes.some((n) => n.clef === clef);
+    if (event.beat % 1 === 0) {
+      const next = events[index + 1];
+      if (next && next.event.duration === 0.5 && next.event.beat === event.beat + 0.5 && hasClef(next)) {
+        return { role: 'first', partner: next };
+      }
+    } else {
+      const previous = events[index - 1];
+      if (previous && previous.event.duration === 0.5 && previous.event.beat === event.beat - 0.5 && hasClef(previous)) {
+        return { role: 'second', partner: previous };
+      }
+    }
+    return { role: 'flag' };
+  }
+
+  private stemUp(positions: number[]): boolean {
+    return 4 - Math.min(...positions) > Math.max(...positions) - 4;
+  }
+
+  /** Natural stem end (y) for a chord: 3.5 spaces from the outermost note, reaching at least the middle line. */
+  private stemEnd(clef: Clef, positions: number[], up: boolean): number {
+    const s = this.layout.s;
+    const middle = this.yOf(clef, 4);
+    return up
+      ? Math.min(this.yOf(clef, Math.max(...positions)) - 3.5 * s, middle)
+      : Math.max(this.yOf(clef, Math.min(...positions)) + 3.5 * s, middle);
+  }
+
+  private drawEvent(state: EventState, index: number, x: number): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    const event = state.event;
+    const isTarget = this.session.config.mode === 'wait' && index === this.session.firstPendingIndex;
+    const headRx = 0.62 * s;
+    const showNames =
+      state.status !== 'hit' &&
+      (this.options.noteNames === 'always' || (this.options.noteNames === 'mistakes' && state.hadMistake));
+
+    for (const clef of this.session.source.clefs) {
+      const notes = event.notes.filter((n) => n.clef === clef);
+      if (notes.length === 0) continue;
+      const positions = notes.map((n) => this.positionOf(n));
+
+      if (isTarget) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.clock / 180);
+        ctx.fillStyle = `rgba(37, 99, 235, ${0.08 + pulse * 0.08})`;
+        const yTop = this.yOf(clef, Math.max(...positions));
+        const yBottom = this.yOf(clef, Math.min(...positions));
+        ctx.beginPath();
+        ctx.roundRect(x - 1.6 * s, yTop - 1.4 * s, 3.2 * s, yBottom - yTop + 2.8 * s, s);
+        ctx.fill();
+      }
+
+      // Ledger lines
+      const ledgers = new Set(positions.flatMap((p) => ledgerLines(p)));
+      ctx.strokeStyle = this.eventColor(state, isTarget) === COLOR.ink ? COLOR.staff : this.eventColor(state, isTarget);
+      ctx.lineWidth = Math.max(1, s * 0.1);
+      ctx.beginPath();
+      for (const p of ledgers) {
+        const y = Math.round(this.yOf(clef, p)) + 0.5;
+        ctx.moveTo(x - headRx - 0.42 * s, y);
+        ctx.lineTo(x + headRx + 0.42 * s, y);
+      }
+      ctx.stroke();
+
+      this.drawAccidentals(notes, positions, x - headRx - 0.3 * s, (n) => this.noteColor(state, n, isTarget));
+
+      notes.forEach((note, i) => {
+        const y = this.yOf(clef, positions[i]);
+        ctx.fillStyle = this.noteColor(state, note, isTarget);
+        this.drawNotehead(x, y, event.duration);
+        if (event.duration === 1.5 || event.duration === 3) {
+          const dotY = positions[i] % 2 === 0 ? y - s / 2 : y;
+          ctx.beginPath();
+          ctx.arc(x + headRx + 0.5 * s, dotY, 0.2 * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      if (event.duration < 4) this.drawStem(state, index, clef, positions, x, isTarget);
+      if (showNames) this.drawNoteNames(notes, clef, positions, x);
+    }
+  }
+
+  private drawStem(state: EventState, index: number, clef: Clef, positions: number[], x: number, isTarget: boolean): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    const stemOffset = 0.62 * s * 0.92;
+    const stemWidth = Math.max(1.2, s * 0.12);
+    const color = this.eventColor(state, isTarget);
+    const beam = this.beamRole(index, clef);
+    if (beam.role === 'second') return; // drawn together with the first note of the pair
+
+    if (beam.role === 'first') {
+      const partner = beam.partner;
+      const partnerPositions = partner.event.notes.filter((n) => n.clef === clef).map((n) => this.positionOf(n));
+      const up = this.stemUp([...positions, ...partnerPositions]);
+      const x2 = this.xOf(partner.event.beat);
+      const sx1 = x + (up ? stemOffset : -stemOffset);
+      const sx2 = x2 + (up ? stemOffset : -stemOffset);
+      const end1 = this.stemEnd(clef, positions, up);
+      const end2 = this.stemEnd(clef, partnerPositions, up);
+      const outer1 = this.yOf(clef, up ? Math.max(...positions) : Math.min(...positions));
+      const outer2 = this.yOf(clef, up ? Math.max(...partnerPositions) : Math.min(...partnerPositions));
+      const slant = clamp((outer2 - outer1) * 0.5, -s, s);
+      const c = up ? Math.min(end1, end2 - slant) : Math.max(end1, end2 - slant);
+      const start1 = this.yOf(clef, up ? Math.min(...positions) : Math.max(...positions));
+      const start2 = this.yOf(clef, up ? Math.min(...partnerPositions) : Math.max(...partnerPositions));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = stemWidth;
+      ctx.beginPath();
+      ctx.moveTo(sx1, start1);
+      ctx.lineTo(sx1, c);
+      ctx.stroke();
+      ctx.strokeStyle = this.eventColor(partner, false);
+      ctx.beginPath();
+      ctx.moveTo(sx2, start2);
+      ctx.lineTo(sx2, c + slant);
+      ctx.stroke();
+      const thickness = 0.5 * s * (up ? 1 : -1);
+      ctx.fillStyle = COLOR.ink;
+      ctx.beginPath();
+      ctx.moveTo(sx1 - stemWidth / 2, c);
+      ctx.lineTo(sx2 + stemWidth / 2, c + slant);
+      ctx.lineTo(sx2 + stemWidth / 2, c + slant + thickness);
+      ctx.lineTo(sx1 - stemWidth / 2, c + thickness);
+      ctx.closePath();
+      ctx.fill();
+      return;
+    }
+
+    const up = this.stemUp(positions);
+    const sx = x + (up ? stemOffset : -stemOffset);
+    const start = this.yOf(clef, up ? Math.min(...positions) : Math.max(...positions));
+    const end = this.stemEnd(clef, positions, up);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(sx, start);
+    ctx.lineTo(sx, end);
+    ctx.stroke();
+    if (beam.role === 'flag') {
+      const dir = up ? 1 : -1;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(sx - stemWidth / 2, end);
+      ctx.bezierCurveTo(sx + 0.15 * s, end + dir * 1.2 * s, sx + 1.25 * s, end + dir * 1.5 * s, sx + 0.9 * s, end + dir * 3.0 * s);
+      ctx.bezierCurveTo(sx + 1.0 * s, end + dir * 1.9 * s, sx + 0.3 * s, end + dir * 1.55 * s, sx - stemWidth / 2, end + dir * 1.3 * s);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  private drawNotehead(x: number, y: number, duration: number): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    ctx.beginPath();
+    if (duration >= 4) {
+      ctx.ellipse(x, y, 0.78 * s, 0.5 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y, 0.42 * s, 0.26 * s, 1.0, 0, Math.PI * 2, true);
+      ctx.fill('evenodd');
+      return;
+    }
+    ctx.ellipse(x, y, 0.62 * s, 0.43 * s, -0.36, 0, Math.PI * 2);
+    if (duration >= 2) {
+      ctx.ellipse(x, y, 0.5 * s, 0.2 * s, -0.55, 0, Math.PI * 2, true);
+      ctx.fill('evenodd');
+    } else {
+      ctx.fill();
+    }
+  }
+
+  private drawAccidental(alter: Alter, rightX: number, y: number): number {
+    const s = this.layout.s;
+    if (alter === 1) return drawGlyph(this.ctx, GLYPH.sharp, rightX, y + 1.4 * s, 2.8 * s, 'right');
+    if (alter === -1) return drawGlyph(this.ctx, GLYPH.flat, rightX, y + 0.7 * s, 2.45 * s, 'right');
+    return drawGlyph(this.ctx, GLYPH.natural, rightX, y + 1.35 * s, 2.7 * s, 'right');
+  }
+
+  /** Places accidentals in columns so they don't collide in chords. */
+  private drawAccidentals(notes: StaffNote[], positions: number[], rightX: number, colorOf: (n: StaffNote) => string): void {
+    const s = this.layout.s;
+    const withAccidentals = notes
+      .map((note, i) => ({ note, position: positions[i] }))
+      .filter((n) => n.note.accidental !== null)
+      .sort((a, b) => b.position - a.position);
+    const columns: number[][] = [];
+    for (const item of withAccidentals) {
+      let column = columns.findIndex((col) => col.every((p) => Math.abs(p - item.position) >= 6));
+      if (column < 0) {
+        columns.push([]);
+        column = columns.length - 1;
+      }
+      columns[column].push(item.position);
+      this.ctx.fillStyle = colorOf(item.note);
+      this.drawAccidental(item.note.accidental!, rightX - column * 1.15 * s, this.yOf(item.note.clef, item.position));
+    }
+  }
+
+  private drawNoteNames(notes: StaffNote[], clef: Clef, positions: number[], x: number): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    const up = this.stemUp(positions);
+    const label = [...notes]
+      .sort((a, b) => b.midi - a.midi)
+      .map((n) => pitchLabel(n.pitch))
+      .join(' ');
+    const y = up ? this.yOf(clef, Math.min(...positions)) + 1.9 * s : this.yOf(clef, Math.max(...positions)) - 1.9 * s;
+    ctx.font = `600 ${Math.round(s * 0.95)}px system-ui, sans-serif`;
+    const w = ctx.measureText(label).width + s * 0.8;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.strokeStyle = 'rgba(37, 99, 235, 0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - 0.75 * s, w, 1.5 * s, 0.75 * s);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1e3a8a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x, y + 0.05 * s);
+  }
+
+  /** Shows where the wrongly played note sits on the staff, so the mistake is visible. */
+  private drawGhosts(): void {
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    const preferFlats = this.session.source.key.fifths < 0;
+    for (const ghost of this.ghosts) {
+      const alpha = Math.min(1, ghost.life / ghost.maxLife / 0.4) * 0.55;
+      const pitch = spellMidi(ghost.midi, preferFlats);
+      const position = staffPosition(diatonicIndex(pitch), ghost.clef);
+      const x = this.xOf(ghost.beat) + 1.7 * s;
+      const y = this.yOf(ghost.clef, position);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = COLOR.miss;
+      ctx.lineWidth = Math.max(1, s * 0.1);
+      ctx.beginPath();
+      for (const p of ledgerLines(position)) {
+        const ly = this.yOf(ghost.clef, p);
+        ctx.moveTo(x - 1.05 * s, ly);
+        ctx.lineTo(x + 1.05 * s, ly);
+      }
+      ctx.stroke();
+      ctx.fillStyle = COLOR.miss;
+      this.drawNotehead(x, y, 1);
+      if (pitch.alter !== 0) this.drawAccidental(pitch.alter, x - 0.95 * s, y);
+      ctx.restore();
+    }
+  }
+
+  private drawHeader(): void {
+    const ctx = this.ctx;
+    const L = this.layout;
+    const s = L.s;
+    ctx.fillStyle = COLOR.paper;
+    ctx.fillRect(L.paper.x, L.paper.y, L.headerRight - L.paper.x, L.paper.h);
+    const fade = ctx.createLinearGradient(L.headerRight, 0, L.headerRight + 1.5 * s, 0);
+    fade.addColorStop(0, 'rgba(251, 247, 238, 1)');
+    fade.addColorStop(1, 'rgba(251, 247, 238, 0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(L.headerRight, L.paper.y, 1.5 * s, L.paper.h);
+    this.drawStaffLines(L.paper.x, L.headerRight + 1.5 * s);
+
+    // System line joining the staves
+    ctx.strokeStyle = COLOR.staff;
+    ctx.lineWidth = Math.max(1, s * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(L.paper.x + 0.8 * s, this.systemTop);
+    ctx.lineTo(L.paper.x + 0.8 * s, this.systemBottom);
+    ctx.stroke();
+
+    ctx.fillStyle = COLOR.ink;
+    for (const staff of L.staves) {
+      if (staff.clef === 'treble') drawGlyph(ctx, GLYPH.treble, L.clefX, staff.bottom + 1.63 * s, 7.02 * s);
+      else drawGlyph(ctx, GLYPH.bass, L.clefX, staff.bottom - 0.46 * s, 3.58 * s);
+      keySignaturePositions(this.session.source.key, staff.clef).forEach(({ position, alter }, i) => {
+        const y = this.yOf(staff.clef, position);
+        const right = L.keySigX + i * 1.05 * s + (alter === 1 ? 0.95 : 0.85) * s;
+        this.drawAccidental(alter, right, y);
+      });
+      ctx.font = `bold ${Math.round(s * 2.35)}px "Times New Roman", Times, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const cx = L.timeSigX + 0.9 * s;
+      ctx.fillText('4', cx, staff.top + s * 1.05);
+      ctx.fillText('4', cx, staff.top + s * 3.05);
+    }
+  }
+
+  private drawEffects(): void {
+    const ctx = this.ctx;
+    for (const r of this.rings) {
+      const t = r.life / r.maxLife;
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = t * 0.8;
+      ctx.lineWidth = 1 + 3 * t;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (const p of this.particles) {
+      ctx.globalAlpha = Math.min(1, p.life / p.maxLife) * 0.9;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (const t of this.texts) {
+      if (t.banner) continue;
+      const k = t.life / t.maxLife;
+      ctx.globalAlpha = Math.min(1, k * 2.5);
+      ctx.font = `800 ${Math.round(t.size)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x, t.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawBanners(): void {
+    const ctx = this.ctx;
+    for (const t of this.texts) {
+      if (!t.banner) continue;
+      const age = t.maxLife - t.life;
+      const pop = age < 160 ? 0.6 + (age / 160) * 0.55 : 1.15 - Math.min(0.15, (age - 160) / 1000);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 3);
+      ctx.translate(t.x, t.y);
+      ctx.scale(pop, pop);
+      ctx.font = `900 ${Math.round(t.size)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(3, t.size * 0.12);
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeText(t.text, 0, 0);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  private drawCountIn(): void {
+    const session = this.session;
+    if (session.config.mode !== 'tempo' || session.beat >= 0) return;
+    const ctx = this.ctx;
+    const L = this.layout;
+    const whole = Math.floor(session.beat);
+    const count = whole + session.config.leadInBeats + 1;
+    const frac = session.beat - whole;
+    ctx.save();
+    ctx.globalAlpha = 0.85 * (1 - frac);
+    ctx.fillStyle = '#7c3aed';
+    ctx.font = `900 ${Math.round(L.s * (6 + frac * 2))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(count), L.paper.x + L.paper.w * 0.62, (this.systemTop + this.systemBottom) / 2);
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Piano
+  // ---------------------------------------------------------------------------
+
+  private hintedKeys(): Set<number> {
+    const hints = new Set<number>();
+    const target = this.session.target;
+    if (!target || !this.options.keyHints || this.session.config.mode !== 'wait') return hints;
+    if (!target.hadMistake && this.options.noteNames !== 'always') return hints;
+    for (const note of target.event.notes) if (!target.matched.has(note.midi)) hints.add(note.midi);
+    return hints;
+  }
+
+  private drawPiano(piano: Rect): void {
+    const ctx = this.ctx;
+    const hints = this.hintedKeys();
+    const pulse = 0.5 + 0.5 * Math.sin(this.clock / 150);
+    ctx.save();
+    ctx.fillStyle = '#0f0d1a';
+    ctx.beginPath();
+    ctx.roundRect(piano.x - 4, piano.y - 6, piano.w + 8, piano.h + 8, 10);
+    ctx.fill();
+    const draw = (key: PianoKey) => {
+      const { x, y, w, h } = key.rect;
+      const held = this.hub.held.has(key.midi);
+      const flash = this.keyFlash.get(key.midi);
+      const recentFlash = flash && this.clock - flash.time < 260;
+      let fill = key.black ? '#24212f' : '#f6f5fa';
+      if (held) fill = flash ? flash.color : '#7aa2ff';
+      else if (recentFlash) fill = flash.color;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.roundRect(x + (key.black ? 0 : 1), y, w - (key.black ? 0 : 2), h, [0, 0, 5, 5]);
+      ctx.fill();
+      if (hints.has(key.midi)) {
+        ctx.fillStyle = `rgba(250, 204, 21, ${0.5 + pulse * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(x + w / 2, y + h - Math.min(w * 0.45, h * 0.2), Math.min(w * 0.3, 9), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (!key.black && key.midi % 12 === 0) {
+        ctx.fillStyle = key.midi === 60 ? '#2563eb' : '#8a87a0';
+        ctx.font = `${key.midi === 60 ? 700 : 500} ${Math.round(Math.min(12, w * 0.45))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(midiLabel(key.midi), x + w / 2, y + h - 4);
+      }
+    };
+    for (const key of this.layout.keys) if (!key.black) draw(key);
+    for (const key of this.layout.keys) if (key.black) draw(key);
+    ctx.restore();
+  }
+
+  private keyAt(x: number, y: number): number | null {
+    const inside = (r: Rect) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    const black = this.layout.keys.find((k) => k.black && inside(k.rect));
+    if (black) return black.midi;
+    const white = this.layout.keys.find((k) => !k.black && inside(k.rect));
+    return white ? white.midi : null;
+  }
+
+  private localPoint(event: PointerEvent): [number, number] {
+    const rect = this.canvas.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+
+  private readonly onPointerDown = (event: PointerEvent): void => {
+    const midi = this.keyAt(...this.localPoint(event));
+    if (midi === null) return;
+    event.preventDefault();
+    this.canvas.setPointerCapture(event.pointerId);
+    this.pointerKeys.set(event.pointerId, midi);
+    this.hub.noteOn(midi, 0.75, 'pointer');
+  };
+
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    const current = this.pointerKeys.get(event.pointerId);
+    if (current === undefined) return;
+    const midi = this.keyAt(...this.localPoint(event));
+    if (midi === null || midi === current) return;
+    this.hub.noteOff(current, 'pointer');
+    this.pointerKeys.set(event.pointerId, midi);
+    this.hub.noteOn(midi, 0.75, 'pointer');
+  };
+
+  private readonly onPointerUp = (event: PointerEvent): void => {
+    const current = this.pointerKeys.get(event.pointerId);
+    if (current === undefined) return;
+    this.pointerKeys.delete(event.pointerId);
+    this.hub.noteOff(current, 'pointer');
+  };
+}

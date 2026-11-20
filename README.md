@@ -1,0 +1,83 @@
+# SightReader 🎹
+
+A game that teaches you to **sight read piano music**. It generates fresh sheet music, and you play it on a MIDI keyboard. Instead of a plain "correct notes" counter, it uses combos, a Flow mode you trigger with the sustain pedal, a campaign with stars, XP, daily challenges, achievements, and practice that adapts to you.
+
+## Quick start
+
+Requirements: [Node.js](https://nodejs.org/) 20+ and **Chrome or Edge**, which support the Web MIDI API.
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+```
+
+Plug in a USB or Bluetooth MIDI keyboard (hot-plugging works) and allow MIDI access when the browser asks.
+No keyboard? You can click the on-screen piano or use the computer keys:
+
+| Keys | Action |
+| --- | --- |
+| `A W S E D F T G Y H U J K O L P ; '` | Piano keys (A = C, W = C♯, S = D, …) |
+| `Z` / `X` | Octave down / up |
+| `Space` | Sustain pedal (unleash Flow) |
+| `Esc` | Pause |
+
+Other scripts: `npm test` (unit tests), `npm run build` (typecheck and production build to `dist/`), `npm run preview`.
+
+## How the game works
+
+### Core loop
+Notes scroll toward a hit line on a real grand staff, with clefs, key signatures, ledger lines, accidentals, chords, beams and dots. There are two ways to play:
+
+- **Waiting modes:** the music stops until you play the right notes. Speed is rewarded, and playing a note *before* it reaches the line counts as instant, so reading ahead pays off.
+- **Tempo modes:** after a count-in, the music keeps going. Each note is judged *Perfect*, *Great* or *Good* by timing. Misses and wrong notes drain your **Harmony** bar, and the run ends when it's empty.
+
+### What keeps you coming back
+- **Combo multiplier:** every 10 notes in a row raises it, up to ×8. Hit pings climb in pitch as the combo grows.
+- **Flow:** clean playing fills the Flow meter. When it glows, press the **sustain pedal** for 10 seconds of double points and a golden screen. Mistakes drain the meter, so use it or lose it.
+- **Campaign:** 23 stages across five worlds (Treble Town, Bass Basement, Grand Central, Key Kingdom, Harmony Heights). Each stage awards up to ★★★, and clearing one unlocks the next.
+- **Free Play modes:**
+  - *Practice:* endless and relaxed.
+  - *Sprint:* 8 bars against the clock.
+  - *Performance:* 16 bars in tempo.
+  - *Survival:* endless, and the tempo rises every 4 bars.
+- **Daily challenge:** the same seeded music for everyone that day, with a twist such as *Accidental Storm*, *Leap Day*, *Chord Rush* or *Key of the Day*. The first clear gives bonus XP.
+- **XP, levels and titles** (Note Novice → Virtuoso), plus a **day streak**, **personal bests** and **21 achievements**.
+- **Adaptive practice:** every note's accuracy and reading speed is tracked. Weak or unseen notes are generated more often, and the *Progress* screen shows a mastery heatmap on a piano keyboard.
+- **Learning aids:**
+  - A red "ghost" note shows where the wrong note you played sits on the staff.
+  - The note name appears after a mistake.
+  - The right key lights up on the on-screen piano.
+  - The timing window can be set from strict to very relaxed.
+  - An optional "accept any octave" setting helps on small controllers.
+
+### Difficulty
+Choose a preset (Beginner, Easy, Medium, Hard, Virtuoso), or use **Custom** to tune each setting:
+- Staff: treble, bass or grand
+- Note range for each hand
+- Allowed key signatures
+- Largest melodic leap
+- Random accidentals
+- Rhythm complexity: quarter notes, then half/whole notes, eighths and dotted rhythms
+- Chord frequency and size
+- How often both hands play together
+- Tempo
+
+## Project layout
+
+```
+src/
+  music/   theory (pitches, keys, staff positions), seeded RNG, difficulty presets, music generator
+  game/    session (judging, combo, Flow, health), mastery, stages, modes, daily, rewards, achievements, profile
+  input/   Web MIDI, computer keyboard, input hub
+  audio/   Web Audio piano voice and sound effects
+  render/  canvas score renderer, effects and on-screen piano; music-font glyph fitting
+  ui/      app shell and screens (home, campaign, free play, game, results, progress, settings)
+```
+
+Progress is saved in `localStorage`. Notation glyphs use the [Noto Music](https://fonts.google.com/noto/specimen/Noto+Music) font (SIL Open Font License).
+
+## Ideas for later
+- Rests, ties, 3/4 and 6/8 time, and minor keys
+- A printed-page mode: read a whole static line, then play it
+- Online leaderboards for the daily challenge
+- Ear-training and rhythm-tapping mini games

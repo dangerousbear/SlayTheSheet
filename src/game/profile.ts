@@ -1,0 +1,116 @@
+import { type DifficultySettings, cloneSettings } from '../music/difficulty';
+import type { NoteStats } from './mastery';
+
+export interface Settings {
+  /** Play notes through the speakers. "auto" = only for computer keyboard / mouse input. */
+  instrumentSound: 'auto' | 'on' | 'off';
+  volume: number;
+  sfx: boolean;
+  /** Metronome clicks during tempo modes (the count-in always clicks). */
+  metronome: boolean;
+  noteNames: 'never' | 'mistakes' | 'always';
+  /** Highlight the right key on the on-screen piano after a mistake. */
+  keyHints: boolean;
+  acceptAnyOctave: boolean;
+  timingLeniency: number;
+  showPiano: boolean;
+  /** Horizontal spacing of the scrolling music. */
+  zoom: number;
+}
+
+export interface PersonalBest {
+  score: number;
+  timeMs: number | null;
+  bars: number;
+}
+
+export interface Profile {
+  version: 1;
+  xp: number;
+  stageStars: Record<string, number>;
+  stageBestScore: Record<string, number>;
+  /** Achievement id -> unlock timestamp. */
+  achievements: Record<string, number>;
+  bests: Record<string, PersonalBest>;
+  streak: { lastDay: string | null; count: number; best: number };
+  dailyDone: Record<string, number>;
+  noteStats: NoteStats;
+  totals: { sessions: number; notesHit: number; chordsHit: number; playTimeMs: number; perfects: number };
+  freePlay: { modeId: string; presetId: string; custom: DifficultySettings | null };
+  settings: Settings;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  instrumentSound: 'auto',
+  volume: 0.7,
+  sfx: true,
+  metronome: true,
+  noteNames: 'mistakes',
+  keyHints: true,
+  acceptAnyOctave: false,
+  timingLeniency: 1,
+  showPiano: true,
+  zoom: 1,
+};
+
+export function createProfile(): Profile {
+  return {
+    version: 1,
+    xp: 0,
+    stageStars: {},
+    stageBestScore: {},
+    achievements: {},
+    bests: {},
+    streak: { lastDay: null, count: 0, best: 0 },
+    dailyDone: {},
+    noteStats: {},
+    totals: { sessions: 0, notesHit: 0, chordsHit: 0, playTimeMs: 0, perfects: 0 },
+    freePlay: { modeId: 'practice', presetId: 'beginner', custom: null },
+    settings: { ...DEFAULT_SETTINGS },
+  };
+}
+
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const STORAGE_KEY = 'sightreader.profile.v1';
+
+export function loadProfile(storage: KeyValueStorage): Profile {
+  const fresh = createProfile();
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return fresh;
+    const saved = JSON.parse(raw) as Partial<Profile>;
+    // Merge over defaults so profiles saved by older versions gain new fields.
+    return {
+      ...fresh,
+      ...saved,
+      version: 1,
+      streak: { ...fresh.streak, ...saved.streak },
+      totals: { ...fresh.totals, ...saved.totals },
+      freePlay: {
+        ...fresh.freePlay,
+        ...saved.freePlay,
+        custom: saved.freePlay?.custom ? cloneSettings(saved.freePlay.custom) : null,
+      },
+      settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+    };
+  } catch {
+    return fresh;
+  }
+}
+
+export function saveProfile(storage: KeyValueStorage, profile: Profile): void {
+  try {
+    storage.setItem(STORAGE_KEY, JSON.stringify(profile));
+  } catch {
+    // Storage full or blocked (private mode): progress just won't persist.
+  }
+}
+
+export function clearProfile(storage: KeyValueStorage): void {
+  storage.removeItem(STORAGE_KEY);
+}

@@ -1,0 +1,207 @@
+import { AudioEngine } from '../audio/audio';
+import type { RewardReport } from '../game/rewards';
+import type { GameSpec } from '../game/modes';
+import { type Profile, clearProfile, createProfile, loadProfile, saveProfile } from '../game/profile';
+import { levelFromXp } from '../game/progression';
+import type { GameSession } from '../game/session';
+import type { SessionSummary } from '../game/summary';
+import { ComputerKeyboard } from '../input/keyboard';
+import { type InputSource, InputHub } from '../input/inputHub';
+import { MidiManager } from '../input/midi';
+import { renderCampaign } from './campaign';
+import { renderFreePlay } from './freeplay';
+import { GameController } from './game';
+import { renderHome } from './home';
+import { $, esc } from './html';
+import { renderResults } from './results';
+import { renderSettings } from './settings';
+import { renderStats } from './stats';
+
+export type ScreenName = 'home' | 'campaign' | 'free' | 'stats' | 'settings';
+
+export class App {
+  profile: Profile;
+  readonly hub = new InputHub();
+  readonly midi: MidiManager;
+  readonly keyboard: ComputerKeyboard;
+  readonly audio = new AudioEngine();
+  readonly screen: HTMLElement;
+  private readonly header: HTMLElement;
+  private readonly toasts: HTMLElement;
+  private game: GameController | null = null;
+  private keyboardActive = false;
+  private cleanup: (() => void) | null = null;
+  private knownDevices = new Set<string>();
+
+  constructor(root: HTMLElement) {
+    this.profile = loadProfile(localStorage);
+    root.innerHTML = `
+      <header class="topbar"></header>
+      <main id="screen"></main>
+      <div id="toasts"></div>`;
+    this.header = $(root, '.topbar');
+    this.screen = $(root, '#screen');
+    this.toasts = $(root, '#toasts');
+
+    this.midi = new MidiManager(this.hub);
+    this.midi.onChange = () => this.onMidiChange();
+    this.keyboard = new ComputerKeyboard(this.hub, () => this.keyboardActive);
+    this.applyAudioSettings();
+
+    this.hub.subscribe({
+      noteOn: (e) => {
+        if (this.shouldPlaySound(e.source)) this.audio.noteOn(e.midi, e.velocity);
+      },
+      noteOff: (e) => this.audio.noteOff(e.midi),
+    });
+    const unlock = () => this.audio.unlock();
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
+
+    this.renderHeader();
+    this.show('home');
+    void this.midi.init();
+    if (import.meta.env.DEV) (window as unknown as { sightReader: App }).sightReader = this;
+  }
+
+  /** The running game session, if any (used by the dev console hook). */
+  get session(): GameSession | null {
+    return this.game?.session ?? null;
+  }
+
+  // ---------------------------------------------------------------------------
+
+  show(name: ScreenName): void {
+    this.teardown();
+    document.body.classList.remove('playing');
+    this.setKeyboardActive(false);
+    const renderers: Record<ScreenName, (app: App) => void> = {
+      home: renderHome,
+      campaign: renderCampaign,
+      free: renderFreePlay,
+      stats: renderStats,
+      settings: renderSettings,
+    };
+    renderers[name](this);
+    window.scrollTo(0, 0);
+    this.renderHeader();
+  }
+
+  startGame(spec: GameSpec): void {
+    this.teardown();
+    this.audio.unlock();
+    document.body.classList.add('playing');
+    this.game = new GameController(this, spec, this.screen);
+  }
+
+  showResults(spec: GameSpec, summary: SessionSummary, report: RewardReport): void {
+    this.teardown();
+    document.body.classList.remove('playing');
+    this.setKeyboardActive(false);
+    renderResults(this, spec, summary, report);
+    window.scrollTo(0, 0);
+    this.renderHeader();
+  }
+
+  /** Called by the game controller once it has torn itself down. */
+  gameEnded(): void {
+    this.game = null;
+  }
+
+  /** Registers a function to run when the current screen is left. */
+  onLeave(fn: () => void): void {
+    const previous = this.cleanup;
+    this.cleanup = () => {
+      previous?.();
+      fn();
+    };
+  }
+
+  private teardown(): void {
+    this.cleanup?.();
+    this.cleanup = null;
+    if (this.game) {
+      this.game.destroy();
+      this.game = null;
+    }
+    this.hub.releaseAll();
+  }
+
+  setKeyboardActive(active: boolean): void {
+    this.keyboardActive = active;
+  }
+
+  save(): void {
+    saveProfile(localStorage, this.profile);
+    this.renderHeader();
+  }
+
+  resetProgress(): void {
+    const settings = this.profile.settings;
+    clearProfile(localStorage);
+    this.profile = createProfile();
+    this.profile.settings = settings;
+    this.save();
+  }
+
+  applyAudioSettings(): void {
+    this.audio.setVolume(this.profile.settings.volume);
+    this.audio.sfxEnabled = this.profile.settings.sfx;
+  }
+
+  private shouldPlaySound(source: InputSource): boolean {
+    const mode = this.profile.settings.instrumentSound;
+    return mode === 'on' || (mode === 'auto' && source !== 'midi');
+  }
+
+  toast(icon: string, title: string, detail = ''): void {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span class="icon">${icon}</span><div><b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}</div>`;
+    this.toasts.append(el);
+    setTimeout(() => {
+      el.style.transition = 'opacity 0.4s';
+      el.style.opacity = '0';
+      setTimeout(() => el.remove(), 450);
+    }, 3800);
+  }
+
+  private onMidiChange(): void {
+    const current = new Set(this.midi.devices);
+    for (const name of current) if (!this.knownDevices.has(name)) this.toast('🎹', 'MIDI keyboard connected', name);
+    this.knownDevices = current;
+    this.renderHeader();
+  }
+
+  midiSummary(): { state: string; text: string } {
+    switch (this.midi.status) {
+      case 'pending':
+        return { state: 'pending', text: 'Connecting MIDI…' };
+      case 'unsupported':
+        return { state: 'error', text: 'No Web MIDI — use Chrome or Edge' };
+      case 'denied':
+        return { state: 'error', text: 'MIDI access blocked' };
+      default:
+        return this.midi.devices.length
+          ? { state: 'ready', text: this.midi.devices.join(', ') }
+          : { state: 'none', text: 'No MIDI keyboard — using computer keys' };
+    }
+  }
+
+  renderHeader(): void {
+    const level = levelFromXp(this.profile.xp);
+    const midi = this.midiSummary();
+    const streak = this.profile.streak;
+    this.header.innerHTML = `
+      <button class="brand" data-home>🎹 <span>Sight<b>Reader</b></span></button>
+      <div class="topbar-right">
+        <span class="pill midi-status" data-state="${midi.state}" title="MIDI input"><span class="dot"></span>${esc(midi.text)}</span>
+        <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
+        <div class="level-badge" title="${level.into} / ${level.needed} XP">
+          <span class="lvl">${level.level}</span>
+          <div class="info"><span>${esc(level.title)}</span><div class="xpbar"><i style="width:${Math.round(level.progress * 100)}%"></i></div></div>
+        </div>
+      </div>`;
+    $(this.header, '[data-home]').addEventListener('click', () => this.show('home'));
+  }
+}
