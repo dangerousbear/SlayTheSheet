@@ -104,9 +104,17 @@ describe('heroDamage', () => {
       duration: 1,
       notes: [{ pitch: spellMidi(66), midi: 66, clef: 'treble', accidental: 1 }],
     };
+    const grace: NoteEvent = {
+      id: 4,
+      beat: 2.76,
+      duration: 0,
+      grace: true,
+      notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }],
+    };
     expect(isHardEvent(easy)).toBe(false);
     expect(isHardEvent(ledger)).toBe(true);
     expect(isHardEvent(accidental)).toBe(true);
+    expect(isHardEvent(grace)).toBe(true);
   });
 });
 
@@ -230,5 +238,36 @@ describe('Combat', () => {
     expect(bossCombat.phase2).toBe(true);
     expect(events.some((e) => e.type === 'phase2')).toBe(true);
     bossCombat.destroy();
+  });
+
+  it('enrages monsters on missed regular notes in tempo mode, but spares missed grace notes', () => {
+    let delivered = false;
+    const src: MusicSource = {
+      key: keyByName('C'),
+      clefs: ['treble'],
+      generateBars: () => {
+        if (delivered) return [];
+        delivered = true;
+        return [
+          { id: 1, beat: 0.76, duration: 0, grace: true, notes: [{ pitch: spellMidi(66), midi: 66, clef: 'treble', accidental: 1 }] },
+          { id: 2, beat: 1, duration: 1, notes: [{ pitch: spellMidi(67), midi: 67, clef: 'treble', accidental: null }] },
+        ];
+      },
+    };
+    const session = new GameSession(config({ mode: 'tempo', leadInBeats: 0 }), src);
+    const hero = makeHero();
+    const monster = instantiate(monsterById('flat-bat'), 0, 1);
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+
+    // Skip past the grace note (0.76 + 0.19s = 0.95 -> 970 ms): grace misses cleanly with 0 Enrage
+    advanceBoth(session, combat, 980);
+    expect(session.events[0].status).toBe('missed');
+    expect(combat.enrage).toBe(0);
+
+    // Skip past the regular note (beat 1.0 + 0.19s -> 1250 ms): regular miss triggers Enrage +1
+    advanceBoth(session, combat, 300);
+    expect(session.events[1].status).toBe('missed');
+    expect(combat.enrage).toBe(1);
+    combat.destroy();
   });
 });

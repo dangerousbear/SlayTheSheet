@@ -1156,6 +1156,34 @@ input[type='range'] {
   color: #a7f3d0;
 }
 
+.countdown-style-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.countdown-bpm-pill,
+.countdown-style-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.countdown-bpm-pill {
+  background: rgba(139, 108, 255, 0.24);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  color: #e9d5ff;
+}
+
+.countdown-style-pill {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  color: #bae6fd;
+}
+
 .countdown-digit {
   font-size: clamp(72px, 12vw, 132px);
   font-weight: 900;
@@ -2598,6 +2626,13 @@ input[type='range'] {
   font-style: italic;
   color: #cbd5e1;
   margin-top: 4px;
+}
+
+.bestiary-music {
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  margin-top: 3px;
 }
 
 .slain-count {

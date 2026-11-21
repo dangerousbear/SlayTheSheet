@@ -496,6 +496,7 @@ function renderCampTabContent(app: App, resonance: ReturnType<typeof computeReso
           ${
             known
               ? `<div class="muted" style="font-size:12px">❤️ ${m.hp} HP · ⚔️ ${m.damage} DMG${m.traits.length ? ` · ${m.traits.join(', ')}` : ''}</div>
+                 ${m.music ? `<div class="bestiary-music">🎼 ${esc(m.music.styleLabel)}</div>` : ''}
                  ${m.archetype ? `<div class="bestiary-archetype">${esc(m.archetype)}</div>` : ''}
                  <div class="bestiary-taunt">"${esc(m.taunt)}"</div>
                  <div class="slain-count">Slain ${slain}×</div>`

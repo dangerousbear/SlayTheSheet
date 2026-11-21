@@ -496,6 +496,66 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
   return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
 }
 
+export function monsterFightDifficulty(run: RunState, node: MapNode, monster: MonsterDef): DifficultySettings {
+  const s = fightDifficulty(run, node);
+  const m = monster.music;
+  if (!m) return s;
+
+  const depth = fightDepth(run, node);
+  const beginnerEarly = run.presetId === 'beginner' && depth < 6;
+
+  // 1. Monster preferred key signatures, gently capped at progression level
+  if (m.keys && m.keys.length > 0) {
+    const baseFifths = run.difficulty.keys.length
+      ? Math.max(0, ...run.difficulty.keys.map((k) => Math.abs(keyByName(k).fifths)))
+      : 0;
+    const roomMaxFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
+    const ceiling = Math.min(7, Math.max(baseFifths + 1, roomMaxFifths + 1));
+    const allowed = m.keys.filter((k) => Math.abs(keyByName(k).fifths) <= ceiling);
+    if (allowed.length > 0) {
+      s.keys = allowed;
+    } else {
+      const sorted = [...m.keys].sort((a, b) => Math.abs(keyByName(a).fifths) - Math.abs(keyByName(b).fifths));
+      s.keys = [sorted[0]];
+    }
+  }
+
+  // 2. Monster tempo personality (BPM multiplier + flat offset)
+  const scaledBpm = Math.round(s.bpm * (m.bpmMult ?? 1) + (m.bpmDelta ?? 0));
+  s.bpm = clamp(scaledBpm, 48, beginnerEarly ? 88 : 148);
+
+  // 3. Harmonic chords
+  if (m.maxChordSize !== undefined) {
+    const cap = beginnerEarly ? Math.min(2, m.maxChordSize) : m.maxChordSize;
+    s.maxChordSize = Math.max(s.maxChordSize, cap) as 1 | 2 | 3;
+  }
+  if (m.chordChance !== undefined) {
+    if (s.maxChordSize < 2) s.maxChordSize = 2;
+    s.chordChance = Math.min(0.65, Number(Math.max(s.chordChance, m.chordChance).toFixed(3)));
+  }
+
+  // 4. Ornamental grace notes
+  if (m.graceChance !== undefined) {
+    const g = beginnerEarly ? m.graceChance * 0.75 : m.graceChance;
+    s.graceChance = Math.min(0.55, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
+  }
+
+  // 5. Accidentals, rhythms, leaps & hand coordination
+  if (m.accidentalBonus) {
+    s.accidentalChance = Math.min(0.4, Number((s.accidentalChance + m.accidentalBonus).toFixed(3)));
+  }
+  if (m.minRhythm !== undefined) s.rhythm = Math.max(s.rhythm, m.minRhythm) as RhythmLevel;
+  if (m.maxRhythm !== undefined) s.rhythm = Math.min(s.rhythm, m.maxRhythm) as RhythmLevel;
+  if (m.rhythmStyle) s.rhythmStyle = m.rhythmStyle;
+  if (m.leapDelta) s.maxLeap = clamp(s.maxLeap + m.leapDelta, 2, 10);
+  if (m.handsTogetherBonus && s.clefMode === 'grand') {
+    s.handsTogether = Math.min(0.85, Number((s.handsTogether + m.handsTogetherBonus).toFixed(3)));
+  }
+  if (m.handBias) s.handBias = m.handBias;
+
+  return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
+}
+
 export function describeFightMusic(s: DifficultySettings): { rating: number; summary: string } {
   const rating = difficultyRating(s);
   const lo = s.clefMode === 'treble' ? s.trebleRange[0] : s.bassRange[0];
@@ -510,12 +570,15 @@ export function describeFightMusic(s: DifficultySettings): { rating: number; sum
   else if (s.rhythm === 2) parts.push('8ths');
   else if (s.rhythm === 1) parts.push('Halves');
 
+  if ((s.graceChance ?? 0) > 0) parts.push('Grace');
+
   if (s.maxChordSize >= 3 && s.chordChance > 0) parts.push('Triads');
   else if (s.maxChordSize >= 2 && s.chordChance > 0) parts.push('Chords');
 
   if (s.clefMode === 'grand' && s.handsTogether >= 0.25 && parts.length < 4) {
     parts.push('2-Hand');
   }
+  if (parts.length < 4) parts.push(`${s.bpm} BPM`);
 
   return { rating, summary: parts.slice(0, 4).join(' · ') };
 }

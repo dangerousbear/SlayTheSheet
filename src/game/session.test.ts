@@ -158,6 +158,33 @@ describe('GameSession — tempo mode', () => {
     expect(session.beat).toBeGreaterThan(16);
     expect(session.bpm).toBe(start + 4);
   });
+
+  it('prevents playing ahead in tempo mode while giving grace notes widened early forgiveness', () => {
+    const src: MusicSource = {
+      key: keyByName('C'),
+      clefs: ['treble'],
+      generateBars: () => [
+        { id: 1, beat: 0, duration: 1, notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }] },
+        { id: 2, beat: 0.76, duration: 0, grace: true, notes: [{ pitch: spellMidi(66), midi: 66, clef: 'treble', accidental: 1 }] },
+        { id: 3, beat: 1, duration: 1, notes: [{ pitch: spellMidi(67), midi: 67, clef: 'treble', accidental: null }] },
+      ],
+    };
+    const session = new GameSession(tempo({ bars: 1 }), src);
+    advance(session, 4000); // beat 0
+    session.noteOn(64);
+    expect(session.events[0].status).toBe('hit');
+
+    // Mashing beat 1 (67) way too early at beat 0.3 (-700 ms) is rejected as wrong
+    advance(session, 300);
+    session.noteOn(67);
+    expect(session.stats.wrong).toBe(1);
+    expect(session.events[2].status).toBe('pending');
+
+    // At beat 0.52 (240 ms before grace note at 0.76), widened early window (1.4 * 190 = 266 ms) catches the grace note!
+    advance(session, 220);
+    session.noteOn(66);
+    expect(session.events[1].status).toBe('hit');
+  });
 });
 
 describe('GameSession — Flow', () => {

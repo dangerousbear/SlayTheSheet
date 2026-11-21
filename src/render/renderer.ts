@@ -27,6 +27,8 @@ export interface RenderOptions {
   pianoRange: [number, number];
   /** Height reserved at the top for the DOM HUD. */
   hudHeight: number;
+  /** Suppresses the default floating beat numbers on the score (e.g. when Battle countdown owns it). */
+  hideCanvasCountIn?: boolean;
 }
 
 const COLOR = {
@@ -325,7 +327,14 @@ export class GameRenderer {
           this.rings.push({ x, y, r: s * 0.6, vr: s * 9, life: 380, maxLife: 380, color });
           this.keyFlash.set(note.midi, { color, time: this.clock });
         }
-        this.texts.push(this.floatText(JUDGMENT_TEXT[event.judgment], L.hitX, this.systemTop - 2.6 * s, color, s * 1.25));
+        let label = JUDGMENT_TEXT[event.judgment];
+        if (this.session.config.mode === 'tempo' && event.judgment !== 'perfect' && event.state.offsets.length > 0) {
+          const mean = event.state.offsets.reduce((sum, o) => sum + o, 0) / event.state.offsets.length;
+          if (Math.abs(mean) > this.session.windows.perfect) {
+            label += mean < 0 ? ' · EARLY' : ' · LATE';
+          }
+        }
+        this.texts.push(this.floatText(label, L.hitX, this.systemTop - 2.6 * s, color, s * 1.25));
         this.texts.push(this.floatText(`+${event.points}`, L.hitX + 4.2 * s, this.systemTop - 2.4 * s, '#6b5cff', s * 0.95));
         this.hitPulse = 1;
         break;
@@ -624,7 +633,7 @@ export class GameRenderer {
   private beamRole(index: number, clef: Clef): BeamRole {
     const events = this.session.events;
     const event = events[index].event;
-    if (event.duration !== 0.5) return { role: 'none' };
+    if (event.grace || event.duration !== 0.5) return { role: 'none' };
     const hasClef = (state: EventState) => state.event.notes.some((n) => n.clef === clef);
     if (event.beat % 1 === 0) {
       const next = events[index + 1];
@@ -657,7 +666,13 @@ export class GameRenderer {
     const ctx = this.ctx;
     const s = this.layout.s;
     const event = state.event;
-    const isTarget = this.session.config.mode === 'wait' && index === this.session.firstPendingIndex;
+    const isTarget =
+      index === this.session.firstPendingIndex &&
+      (this.session.config.mode === 'wait' || Math.abs(event.beat - this.session.beat) <= 1.25);
+    if (event.grace) {
+      this.drawGraceEvent(state, index, x, isTarget);
+      return;
+    }
     const headRx = 0.62 * s;
     const showNames =
       state.status !== 'hit' &&
@@ -707,6 +722,111 @@ export class GameRenderer {
       if (event.duration < 4) this.drawStem(state, index, clef, positions, x, isTarget);
       if (showNames) this.drawNoteNames(notes, clef, positions, x);
     }
+  }
+
+  private drawGraceEvent(state: EventState, index: number, x: number, isTarget: boolean): void {
+    const note = state.event.notes[0];
+    if (!note) return;
+    const ctx = this.ctx;
+    const s = this.layout.s;
+    const pos = this.positionOf(note);
+    const y = this.yOf(note.clef, pos);
+    const rx = 0.62 * s * 0.65;
+    const ry = 0.43 * s * 0.65;
+    const color = this.noteColor(state, note, isTarget);
+
+    if (isTarget) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.clock / 180);
+      ctx.fillStyle = `rgba(37, 99, 235, ${0.1 + pulse * 0.08})`;
+      ctx.beginPath();
+      ctx.roundRect(x - 1.15 * s, y - 1.1 * s, 2.3 * s, 2.2 * s, 0.8 * s);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = color === COLOR.ink ? COLOR.staff : color;
+    ctx.lineWidth = Math.max(1, s * 0.085);
+    ctx.beginPath();
+    for (const p of ledgerLines(pos)) {
+      const ly = Math.round(this.yOf(note.clef, p)) + 0.5;
+      ctx.moveTo(x - rx - 0.28 * s, ly);
+      ctx.lineTo(x + rx + 0.28 * s, ly);
+    }
+    ctx.stroke();
+
+    if (note.accidental !== null) {
+      ctx.save();
+      ctx.translate(x - rx - 0.2 * s, y);
+      ctx.scale(0.72, 0.72);
+      ctx.fillStyle = color;
+      this.drawAccidental(note.accidental, 0, 0);
+      ctx.restore();
+    }
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, -0.36, 0, Math.PI * 2);
+    ctx.fill();
+
+    const sx = x + rx * 0.88;
+    const stemTop = y - 2.3 * s;
+    const stemW = Math.max(1, s * 0.09);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = stemW;
+    ctx.beginPath();
+    ctx.moveTo(sx, y);
+    ctx.lineTo(sx, stemTop);
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(sx - stemW / 2, stemTop);
+    ctx.bezierCurveTo(
+      sx + 0.12 * s,
+      stemTop + 0.75 * s,
+      sx + 0.85 * s,
+      stemTop + 0.95 * s,
+      sx + 0.62 * s,
+      stemTop + 1.9 * s,
+    );
+    ctx.bezierCurveTo(
+      sx + 0.68 * s,
+      stemTop + 1.2 * s,
+      sx + 0.22 * s,
+      stemTop + 0.98 * s,
+      sx - stemW / 2,
+      stemTop + 0.85 * s,
+    );
+    ctx.closePath();
+    ctx.fill();
+
+    // Diagonal acciaccatura slash
+    ctx.beginPath();
+    ctx.moveTo(sx - 0.45 * s, stemTop + 0.95 * s);
+    ctx.lineTo(sx + 0.78 * s, stemTop + 0.12 * s);
+    ctx.stroke();
+
+    // Slur into the principal note
+    const next = this.session.events[index + 1];
+    const targetNote = next?.event.notes.find((n) => n.clef === note.clef);
+    if (next && targetNote) {
+      const nx = this.xOf(next.event.beat) - 0.52 * s;
+      const ny = this.yOf(note.clef, this.positionOf(targetNote));
+      if (nx > x + 0.2 * s) {
+        const cx = (x + nx) / 2;
+        const cy = Math.max(y, ny) + 1.15 * s;
+        ctx.strokeStyle = color === COLOR.ink ? COLOR.staff : color;
+        ctx.lineWidth = Math.max(1, s * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(x + 0.1 * s, y + 0.55 * s);
+        ctx.quadraticCurveTo(cx, cy, nx, ny + 0.55 * s);
+        ctx.stroke();
+      }
+    }
+
+    const showNames =
+      state.status !== 'hit' &&
+      (this.options.noteNames === 'always' || (this.options.noteNames === 'mistakes' && state.hadMistake));
+    if (showNames) this.drawNoteNames([note], note.clef, [pos], x);
   }
 
   private drawStem(state: EventState, index: number, clef: Clef, positions: number[], x: number, isTarget: boolean): void {
@@ -1018,7 +1138,7 @@ export class GameRenderer {
 
   private drawCountIn(): void {
     const session = this.session;
-    if (session.config.mode !== 'tempo' || session.beat >= 0) return;
+    if (this.options.hideCanvasCountIn || session.config.mode !== 'tempo' || session.beat >= 0) return;
     const ctx = this.ctx;
     const L = this.layout;
     const whole = Math.floor(session.beat);

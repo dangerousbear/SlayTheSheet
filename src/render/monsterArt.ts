@@ -293,6 +293,24 @@ export function drawMonster(
     case 'celestial':
       drawCelestial(ctx, x, y, effSize, t, body, accent, eye, crown);
       break;
+    case 'harpsichord':
+      drawHarpsichord(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'jester':
+      drawJester(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'knight':
+      drawKnight(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'siren':
+      drawSiren(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'toad':
+      drawToad(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'phoenix':
+      drawPhoenix(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
   }
 
   ctx.restore();
@@ -1463,4 +1481,456 @@ function drawCelestial(
   ctx.fill();
 
   if (crown) drawCrown(ctx, cx, cy - s * 0.3, s * 0.24, s * 0.14);
+}
+
+function drawHarpsichord(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const chatter = Math.abs(Math.sin(t / 130)) * s * 0.04;
+  ctx.save();
+  ctx.translate(x, y - s * 0.42);
+
+  // Tapered carved legs
+  ctx.fillStyle = accent;
+  for (const lx of [-0.3, -0.02, 0.28]) {
+    ctx.beginPath();
+    ctx.roundRect(s * lx - s * 0.03, s * 0.14, s * 0.06, s * 0.28, s * 0.02);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Open wing lid + internal golden strings
+  ctx.save();
+  ctx.translate(-s * 0.32, -s * 0.02);
+  ctx.rotate(-0.34 - chatter * 0.01);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(s * 0.68, -s * 0.16);
+  ctx.quadraticCurveTo(s * 0.56, -s * 0.34, s * 0.24, -s * 0.26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = Math.max(1, s * 0.014);
+  for (let i = 1; i <= 5; i++) {
+    ctx.beginPath();
+    ctx.moveTo(s * 0.08 * i, -s * 0.03);
+    ctx.lineTo(s * (0.06 + i * 0.08), -s * (0.12 + (5 - i) * 0.02));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Case body
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.38, -s * 0.06, s * 0.76, s * 0.24, s * 0.04);
+  ctx.fill();
+  ctx.stroke();
+
+  // Ivory & ebony keyboard teeth snapping open
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.32, s * 0.02 + chatter, s * 0.56, s * 0.11, s * 0.02);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  for (let i = 0; i < 6; i++) {
+    if (i === 2) continue;
+    ctx.fillRect(-s * 0.28 + i * s * 0.08, s * 0.02 + chatter, s * 0.045, s * 0.065);
+  }
+
+  // Glowing eyes inside open mouth
+  ctx.fillStyle = eye;
+  for (const dx of [-0.14, 0.06]) {
+    ctx.beginPath();
+    ctx.arc(s * dx, -s * 0.12, s * 0.048, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, 0, -s * 0.36, s * 0.24, s * 0.14);
+  ctx.restore();
+}
+
+function drawJester(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const hop = Math.abs(Math.sin(t / 190)) * s * 0.08;
+  const tilt = Math.sin(t / 240) * 0.09;
+  ctx.save();
+  ctx.translate(x, y - s * 0.36 - hop);
+  ctx.rotate(tilt);
+
+  // Motley cape & body
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.28, s * 0.34);
+  ctx.lineTo(-s * 0.14, -s * 0.08);
+  ctx.lineTo(s * 0.14, -s * 0.08);
+  ctx.lineTo(s * 0.28, s * 0.34);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Ruffled collar triangles
+  ctx.fillStyle = accent;
+  for (const dx of [-0.18, -0.06, 0.06, 0.18]) {
+    ctx.beginPath();
+    ctx.moveTo(s * (dx - 0.06), -s * 0.04);
+    ctx.lineTo(s * dx, s * 0.06);
+    ctx.lineTo(s * (dx + 0.06), -s * 0.04);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Head
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.2, s * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Three-pronged jester cap with golden bells
+  const horns: [number, number, number][] = [
+    [-0.28, -0.42, -0.5],
+    [0, -0.52, 0],
+    [0.28, -0.4, 0.5],
+  ];
+  for (const [hx, hy, c] of horns) {
+    ctx.fillStyle = c === 0 ? accent : body;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.08, -s * 0.28);
+    ctx.quadraticCurveTo(s * c * 0.45, -s * 0.45, s * hx, s * hy);
+    ctx.quadraticCurveTo(s * (hx * 0.4), -s * 0.3, s * 0.08, -s * 0.28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(s * hx, s * hy, s * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Mischievous glowing eyes & wide grin
+  ctx.fillStyle = eye;
+  for (const dx of [-0.07, 0.05]) {
+    ctx.beginPath();
+    ctx.ellipse(s * dx, -s * 0.21, s * 0.036, s * 0.046, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = eye;
+  ctx.lineWidth = Math.max(1.5, s * 0.02);
+  ctx.beginPath();
+  ctx.arc(-s * 0.01, -s * 0.15, s * 0.075, 0.2, Math.PI - 0.2);
+  ctx.stroke();
+
+  if (crown) drawCrown(ctx, 0, -s * 0.48, s * 0.2, s * 0.12);
+  ctx.restore();
+}
+
+function drawKnight(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const breathe = Math.sin(t / 300) * s * 0.018;
+  ctx.save();
+  ctx.translate(x, y - s * 0.46 + breathe);
+
+  // Tall tuning-fork halberd
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(2, s * 0.04);
+  ctx.beginPath();
+  ctx.moveTo(s * 0.34, s * 0.42);
+  ctx.lineTo(s * 0.34, -s * 0.42);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(s * 0.34, -s * 0.38, s * 0.08, Math.PI, 0, true);
+  ctx.stroke();
+
+  // Plumed pauldrons & breastplate
+  ctx.fillStyle = body;
+  ctx.strokeStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.26, -s * 0.14, s * 0.52, s * 0.52, s * 0.12);
+  ctx.fill();
+  ctx.stroke();
+
+  // Sharp-emblem tower shield
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.42, -s * 0.08);
+  ctx.lineTo(-s * 0.1, -s * 0.08);
+  ctx.lineTo(-s * 0.12, s * 0.26);
+  ctx.lineTo(-s * 0.26, s * 0.4);
+  ctx.lineTo(-s * 0.4, s * 0.26);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Greathelm & crest plume
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.04, -s * 0.38);
+  ctx.quadraticCurveTo(s * 0.2, -s * 0.54, s * 0.26, -s * 0.3);
+  ctx.lineTo(0, -s * 0.24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.16, -s * 0.36, s * 0.32, s * 0.26, s * 0.09);
+  ctx.fill();
+  ctx.stroke();
+
+  // Narrow visor slit + ember eyes
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(-s * 0.13, -s * 0.25, s * 0.2, s * 0.05);
+  ctx.fillStyle = eye;
+  ctx.fillRect(-s * 0.1, -s * 0.24, s * 0.05, s * 0.03);
+  ctx.fillRect(0, -s * 0.24, s * 0.05, s * 0.03);
+
+  if (crown) drawCrown(ctx, 0, -s * 0.42, s * 0.22, s * 0.13);
+  ctx.restore();
+}
+
+function drawSiren(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const hover = Math.sin(t / 280) * s * 0.055;
+  ctx.save();
+  ctx.translate(x, y - s * 0.46 + hover);
+
+  // Flowing aquatic / astral veil fins
+  const wave = Math.sin(t / 220) * s * 0.06;
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(dir * s * 0.06, -s * 0.1);
+    ctx.quadraticCurveTo(dir * s * 0.46, -s * 0.16 + wave, dir * s * 0.42, s * 0.18);
+    ctx.quadraticCurveTo(dir * s * 0.2, s * 0.26, dir * s * 0.04, s * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Gown/tail curling like a treble clef scroll
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.15, -s * 0.12);
+  ctx.quadraticCurveTo(-s * 0.24, s * 0.22, 0, s * 0.4);
+  ctx.quadraticCurveTo(s * 0.26, s * 0.28, s * 0.15, -s * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Head & swept hair crest
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(s * 0.03, -s * 0.24, s * 0.19, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.22, s * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Luminous singing eyes
+  ctx.fillStyle = eye;
+  for (const dx of [-0.07, 0.04]) {
+    ctx.beginPath();
+    ctx.ellipse(s * dx, -s * 0.23, s * 0.035, s * 0.045, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, 0, -s * 0.4, s * 0.22, s * 0.13);
+  ctx.restore();
+}
+
+function drawToad(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const croak = 0.5 + 0.5 * Math.sin(t / 230);
+  ctx.save();
+  ctx.translate(x, y - s * 0.28);
+
+  // Heavy back & haunches
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.04, s * 0.42, s * 0.25, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Inflating vocal sac
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.14, s * (0.1 + croak * 0.03), s * (0.19 + croak * 0.06), s * (0.12 + croak * 0.05), 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Spots on back
+  for (const [sx, sy, sr] of [
+    [0.14, -0.05, 0.065],
+    [0.24, 0.06, 0.05],
+    [0.05, -0.09, 0.045],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(s * sx, s * sy, s * sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Perched eye domes
+  for (const dx of [-0.22, -0.02]) {
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.arc(s * dx, -s * 0.16, s * 0.095, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(s * dx, -s * 0.16, s * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(s * (dx - 0.04), -s * 0.175, s * 0.075, s * 0.028);
+  }
+
+  if (crown) drawCrown(ctx, -s * 0.1, -s * 0.26, s * 0.22, s * 0.13);
+  ctx.restore();
+}
+
+function drawPhoenix(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const hover = Math.sin(t / 200) * s * 0.06;
+  const flap = Math.sin(t / 130) * 0.35;
+  ctx.save();
+  ctx.translate(x, y - s * 0.48 + hover);
+
+  // Sweeping flame wings
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.rotate(dir * flap);
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.04);
+    ctx.quadraticCurveTo(dir * s * 0.35, -s * 0.34, dir * s * 0.56, -s * 0.08);
+    ctx.quadraticCurveTo(dir * s * 0.38, s * 0.08, dir * s * 0.16, s * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(dir * s * 0.14, -s * 0.02);
+    ctx.quadraticCurveTo(dir * s * 0.34, -s * 0.2, dir * s * 0.46, -s * 0.05);
+    ctx.quadraticCurveTo(dir * s * 0.28, s * 0.04, dir * s * 0.14, s * 0.05);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Flame tail plumes
+  ctx.fillStyle = accent;
+  for (const [tx, ty] of [
+    [-0.08, 0.42],
+    [0.06, 0.46],
+    [0.18, 0.36],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.14);
+    ctx.quadraticCurveTo(s * tx * 0.7, s * 0.28, s * tx, s * ty);
+    ctx.quadraticCurveTo(s * (tx + 0.06), s * 0.26, s * 0.04, s * 0.14);
+    ctx.fill();
+  }
+
+  // Torso & head
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(0, s * 0.02, s * 0.15, s * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Crown feather plumes
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.04, -s * 0.26);
+  ctx.lineTo(s * 0.12, -s * 0.46);
+  ctx.lineTo(s * 0.08, -s * 0.24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Head & sharp beak
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(-s * 0.02, -s * 0.2, s * 0.13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.12, -s * 0.22);
+  ctx.lineTo(-s * 0.26, -s * 0.16);
+  ctx.lineTo(-s * 0.11, -s * 0.13);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(-s * 0.06, -s * 0.21, s * 0.036, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (crown) drawCrown(ctx, 0, -s * 0.36, s * 0.2, s * 0.12);
+  ctx.restore();
 }

@@ -40,6 +40,7 @@ export function heroDamage(input: DamageInput): { damage: number; crit: boolean 
 }
 
 export function isHardEvent(event: NoteEvent): boolean {
+  if (event.grace) return true;
   return event.notes.some(
     (n) => n.accidental !== null || ledgerLines(staffPosition(diatonicIndex(n.pitch), n.clef)).length > 0,
   );
@@ -175,10 +176,12 @@ export class Combat {
           break;
         }
         case 'wrong': {
-          this.wrongCount++;
-          if (this.hero.relics.includes('calmMind') && this.wrongCount === 1) break;
-          this.enrage = Math.min(MAX_ENRAGE, this.enrage + 1);
-          this.emit({ type: 'enrage', stacks: this.enrage });
+          this.applyMistakeEnrage();
+          break;
+        }
+        case 'miss': {
+          if (event.state.event.grace) break;
+          this.applyMistakeEnrage();
           break;
         }
         case 'flowStart': {
@@ -207,6 +210,13 @@ export class Combat {
 
   destroy(): void {
     this.unsubscribe();
+  }
+
+  private applyMistakeEnrage(): void {
+    this.wrongCount++;
+    if (this.hero.relics.includes('calmMind') && this.wrongCount === 1) return;
+    this.enrage = Math.min(MAX_ENRAGE, this.enrage + 1);
+    this.emit({ type: 'enrage', stacks: this.enrage });
   }
 
   get currentIntent(): MonsterIntent {

@@ -106,4 +106,37 @@ describe('MusicGenerator', () => {
     const biased = count(generate(settings, 150, 21, (midi) => (midi === g4 ? 1 : 0)).events);
     expect(biased).toBeGreaterThan(neutral * 1.4);
   });
+
+  it('generates ornamental grace notes inside the bar without altering bar durations and respects handBias & rhythmStyle', () => {
+    const graceSettings = settingsWith({
+      clefMode: 'treble',
+      keys: ['G'],
+      graceChance: 0.7,
+      rhythm: 2,
+      chordChance: 0,
+    });
+    const { events } = generate(graceSettings, 16, 12);
+    const graces = events.filter((e) => e.grace);
+    expect(graces.length).toBeGreaterThan(4);
+    for (const g of graces) {
+      expect(g.duration).toBe(0);
+      expect(g.notes).toHaveLength(1);
+      // Grace notes never fall on beat 0 of a bar
+      expect(g.beat - Math.floor(g.beat / BEATS_PER_BAR) * BEATS_PER_BAR).toBeGreaterThan(0);
+    }
+    for (let bar = 0; bar < 16; bar++) {
+      const inBar = events.filter((e) => e.beat >= bar * BEATS_PER_BAR && e.beat < (bar + 1) * BEATS_PER_BAR);
+      expect(inBar.reduce((sum, e) => sum + e.duration, 0)).toBe(BEATS_PER_BAR);
+    }
+
+    const bassFav = settingsWith({ clefMode: 'grand', handsTogether: 0, handBias: 'bass', chordChance: 0 });
+    const bassEvents = generate(bassFav, 24, 5).events;
+    const bassSingleCount = bassEvents.filter((e) => e.notes.every((n) => n.clef === 'bass')).length;
+    expect(bassSingleCount / bassEvents.length).toBeGreaterThan(0.65);
+
+    const heavyEvents = generate(settingsWith({ rhythm: 2, rhythmStyle: 'heavy', chordChance: 0 }), 30, 8).events;
+    const marchEvents = generate(settingsWith({ rhythm: 2, rhythmStyle: 'march', chordChance: 0 }), 30, 8).events;
+    const halfPlus = (list: NoteEvent[]) => list.filter((e) => e.duration >= 2).length;
+    expect(halfPlus(heavyEvents)).toBeGreaterThan(halfPlus(marchEvents));
+  });
 });

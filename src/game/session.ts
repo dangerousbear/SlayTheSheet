@@ -299,14 +299,16 @@ export class GameSession {
 
   private noteOnTempo(midi: number): void {
     const good = this.windows.good;
+    const maxEarly = good * 1.4;
     let best: EventState | null = null;
     let bestNote: StaffNote | undefined;
     let bestOffset = Infinity;
     for (let i = this.firstPending; i < this.events.length; i++) {
       const state = this.events[i];
       const offset = this.offsetMs(state);
-      if (offset < -good) break;
-      if (state.status !== 'pending' || offset > good) continue;
+      if (offset < -maxEarly) break;
+      const earlyLimit = state.event.grace ? maxEarly : good;
+      if (state.status !== 'pending' || offset > good || offset < -earlyLimit) continue;
       const note = this.unmatchedNote(state, midi);
       if (note && Math.abs(offset) < Math.abs(bestOffset)) {
         best = state;

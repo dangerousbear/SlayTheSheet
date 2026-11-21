@@ -1,6 +1,8 @@
 import { d, keyByName, keysUpTo } from './theory';
 
 export type ClefMode = 'treble' | 'bass' | 'grand';
+export type RhythmStyle = 'balanced' | 'heavy' | 'march' | 'flowing' | 'dotted';
+export type HandBias = 'balanced' | 'treble' | 'bass';
 
 /**
  * Rhythm complexity:
@@ -30,6 +32,12 @@ export interface DifficultySettings {
   bpm: number;
   /** Optional physical MIDI key bounds [minMidi, maxMidi] (e.g. [36, 96] for 61 keys). */
   keyboardRange?: [number, number];
+  /** Optional probability that a non-downbeat main note gets an ornamental grace note. */
+  graceChance?: number;
+  /** Optional rhythmic pattern bias for monster/encounter flavor. */
+  rhythmStyle?: RhythmStyle;
+  /** Optional single-hand bias on Grand Staff ('treble', 'bass', or 'balanced'). */
+  handBias?: HandBias;
 }
 
 export interface DifficultyPreset {
@@ -167,6 +175,7 @@ export function difficultyRating(s: DifficultySettings): number {
     s.accidentalChance * 60 +
     s.maxLeap * 1.2 +
     s.chordChance * (s.maxChordSize - 1) * 25 +
+    (s.graceChance ?? 0) * 14 +
     s.handsTogether * 12 +
     s.rhythm * 3 +
     Math.max(0, s.bpm - 60) * 0.12;

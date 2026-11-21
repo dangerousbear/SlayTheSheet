@@ -25,8 +25,9 @@ export interface NoteEvent {
   readonly id: number;
   /** Start time in beats from the beginning of the piece. */
   readonly beat: number;
-  /** Length in beats (4 = whole, 2 = half, 1 = quarter, 0.5 = eighth, 1.5/3 = dotted). */
+  /** Length in beats (4 = whole, 2 = half, 1 = quarter, 0.5 = eighth, 1.5/3 = dotted, 0 = grace). */
   readonly duration: number;
+  readonly grace?: boolean;
   readonly notes: StaffNote[];
 }
 
@@ -96,7 +97,20 @@ export class MusicGenerator implements MusicSource {
     const events: NoteEvent[] = [];
     let beat = this.beat;
     for (const duration of this.pickPattern()) {
-      events.push({ id: this.nextId++, beat, duration, notes: this.generateNotes() });
+      const notes = this.generateNotes();
+      if (beat > this.beat && duration >= 1 && this.rng.chance(this.settings.graceChance ?? 0)) {
+        const graceNote = this.makeGraceNote(notes);
+        if (graceNote) {
+          events.push({
+            id: this.nextId++,
+            beat: Number((beat - 0.24).toFixed(3)),
+            duration: 0,
+            grace: true,
+            notes: [graceNote],
+          });
+        }
+      }
+      events.push({ id: this.nextId++, beat, duration, notes });
       beat += duration;
     }
     this.beat += BEATS_PER_BAR;
@@ -106,15 +120,32 @@ export class MusicGenerator implements MusicSource {
 
   private pickPattern(): number[] {
     const level = this.settings.rhythm;
+    const style = this.settings.rhythmStyle ?? 'balanced';
     const allowed = RHYTHM_PATTERNS.filter((p) => p.level <= level);
-    // Favor the newest rhythms a little so a level actually feels different.
-    const weights = allowed.map((p) => p.weight * (p.level === level && level > 0 ? 1.6 : 1));
+    // Favor the newest rhythms a little and bias toward the encounter's rhythmic character.
+    const weights = allowed.map((p) => {
+      let w = p.weight * (p.level === level && level > 0 ? 1.6 : 1);
+      if (style === 'heavy') {
+        if (p.durations.some((d) => d >= 2)) w *= 2.4;
+        if (p.durations.filter((d) => d === 0.5).length >= 4) w *= 0.5;
+      } else if (style === 'march') {
+        if (!p.durations.includes(4) && !p.durations.some((d) => d === 1.5 || d === 3)) w *= 2.4;
+      } else if (style === 'flowing') {
+        if (p.durations.includes(2)) w *= 2.2;
+      } else if (style === 'dotted') {
+        if (p.durations.some((d) => d === 1.5 || d === 3)) w *= 2.8;
+      }
+      return w;
+    });
     return this.rng.weighted(allowed, weights).durations;
   }
 
   private chooseHands(): Clef[] {
     if (this.clefs.length === 1) return [this.clefs[0]];
     if (this.rng.chance(this.settings.handsTogether)) return ['treble', 'bass'];
+    const bias = this.settings.handBias ?? 'balanced';
+    if (bias === 'treble') return [this.rng.chance(0.8) ? 'treble' : 'bass'];
+    if (bias === 'bass') return [this.rng.chance(0.8) ? 'bass' : 'treble'];
     const previous = this.lastHands.length === 1 ? this.lastHands[0] : null;
     if (previous && this.rng.chance(0.65)) return [previous];
     return [this.rng.chance(0.5) ? 'treble' : 'bass'];
@@ -216,6 +247,36 @@ export class MusicGenerator implements MusicSource {
       return best;
     }
     return this.rng.weighted(candidates, weights);
+  }
+
+  private makeGraceNote(mainNotes: StaffNote[]): StaffNote | null {
+    const trebleNotes = mainNotes.filter((n) => n.clef === 'treble');
+    const pool = trebleNotes.length > 0 ? trebleNotes : mainNotes;
+    if (pool.length === 0) return null;
+    const anchor = pool.reduce((a, b) => (b.midi > a.midi ? b : a));
+    const anchorDiatonic = diatonicIndex(anchor.pitch);
+    const [minMidi, maxMidi] = this.midiBounds;
+    const preferDir = this.rng.chance(0.55) ? -1 : 1;
+
+    for (const dir of [preferDir, -preferDir]) {
+      const base = pitchInKey(this.key, anchorDiatonic + dir);
+      let pitch: Pitch = base;
+      if (dir === -1 && this.settings.accidentalChance > 0.05 && this.rng.chance(0.35)) {
+        const raised: Alter = Math.min(1, base.alter + 1) as Alter;
+        if (raised !== base.alter && !isRareSpelling(base.step, raised)) {
+          const chromaticPitch: Pitch = { ...base, alter: raised };
+          const chromaticMidi = pitchToMidi(chromaticPitch);
+          if (chromaticMidi >= minMidi && chromaticMidi <= maxMidi && chromaticMidi !== anchor.midi) {
+            pitch = chromaticPitch;
+          }
+        }
+      }
+      const midi = pitchToMidi(pitch);
+      if (midi >= minMidi && midi <= maxMidi && midi !== anchor.midi) {
+        return { pitch, midi, clef: anchor.clef, accidental: null };
+      }
+    }
+    return null;
   }
 
   private chromaticAlter(index: number): Alter | null {

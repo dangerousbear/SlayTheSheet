@@ -21,6 +21,7 @@ import {
   fightDepth,
   fightDifficulty,
   generateFloor,
+  monsterFightDifficulty,
   pickBossRelics,
   rest,
   runBiome,
@@ -69,12 +70,16 @@ function advanceBoth(session: GameSession, combat: Combat, ms: number): void {
 }
 
 describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
-  it('defines 6 Biomes across 3 Acts, 33 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
+  it('defines 6 Biomes across 3 Acts, 51 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
     expect(BIOMES).toHaveLength(6);
-    expect(MONSTERS).toHaveLength(33);
+    expect(MONSTERS).toHaveLength(51);
     expect(MONSTERS.filter((m) => m.tier === 'boss')).toHaveLength(9);
     expect(STANDARD_RELICS).toHaveLength(16);
     expect(BOSS_RELICS).toHaveLength(6);
+
+    for (const m of MONSTERS) {
+      expect(m.music?.styleLabel).toBeTruthy();
+    }
 
     for (const act of [0, 1, 2] as const) {
       expect(biomesForAct(act)).toHaveLength(2);
@@ -82,6 +87,8 @@ describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
     }
 
     for (const biome of BIOMES) {
+      expect(biome.normals).toHaveLength(5);
+      expect(biome.elites).toHaveLength(2);
       for (const id of [...biome.normals, ...biome.elites, ...biome.bosses]) {
         expect(() => monsterById(id)).not.toThrow();
       }
@@ -449,6 +456,29 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     easyRun.floor = 1;
     const dGrand = fightDifficulty(easyRun, { ...row0Node, row: 6, type: 'elite' });
     expect(dGrand.handsTogether).toBeGreaterThan(presetById('easy').settings.handsTogether);
+
+    // monsterFightDifficulty layers monster musical personalities on top of room difficulty
+    const dFlatBat = monsterFightDifficulty(run, row0Node, monsterById('flat-bat'));
+    expect(dFlatBat.keys.some((k) => k === 'F')).toBe(true);
+    expect(dFlatBat.bpm).toBeGreaterThan(d0.bpm);
+    expect(dFlatBat.graceChance).toBeGreaterThan(0);
+    expect(dFlatBat.handBias).toBe('treble');
+
+    // Obsidian Golem slows tempo, forces bass heavy triads, and still respects keyboardRange
+    run.floor = 2;
+    run.difficulty.keyboardRange = [36, 96];
+    const dGolem = monsterFightDifficulty(run, midAct2Node, monsterById('obsidian-golem'));
+    const dRoomAct3 = fightDifficulty(run, midAct2Node);
+    expect(dGolem.bpm).toBeLessThan(dRoomAct3.bpm);
+    expect(dGolem.maxChordSize).toBe(3);
+    expect(dGolem.chordChance).toBeGreaterThanOrEqual(0.55);
+    expect(dGolem.handBias).toBe('bass');
+    expect(dGolem.keyboardRange).toEqual([36, 96]);
+
+    // Grand Metronome carries tempoRamp and strict march rhythmStyle
+    const metronome = monsterById('grand-metronome');
+    expect(metronome.music?.tempoRamp).toBe(true);
+    expect(monsterFightDifficulty(run, bossAct1Node, metronome).rhythmStyle).toBe('march');
   });
 });
 
