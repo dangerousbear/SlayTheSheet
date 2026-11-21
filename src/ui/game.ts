@@ -74,6 +74,7 @@ export class GameController {
           <div class="hud-right">
             <div class="meter health${spec.useHealth ? '' : ' hidden'}"><span>Harmony</span><div class="bar"><i></i></div></div>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Flow</span><div class="bar"><i></i></div></div>
+            <button class="pill hud-piano-pill" data-piano-toggle></button>
             <button class="icon-btn" data-bgm-toggle title="Background music in ${esc(keyInfo.title)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
           </div>
@@ -156,6 +157,7 @@ export class GameController {
     );
     app.setKeyboardActive(true);
 
+    app.wirePianoToggle($(root, '[data-piano-toggle]') as HTMLButtonElement);
     const bgmBtn = $(root, '[data-bgm-toggle]');
     bgmBtn.addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();

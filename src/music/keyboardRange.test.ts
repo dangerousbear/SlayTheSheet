@@ -223,5 +223,79 @@ describe('Grand Staff default & Key-synced Background Music Engine', () => {
       expect(prompt.pitch.alter).toBe(expectedAlters[prompt.pitch.step]);
     }
   });
+
+  it('holds released voices when sustain pedal is down and releases them when lifted', () => {
+    const prevAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext;
+    const makeParam = () => ({
+      value: 0,
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+      cancelScheduledValues: () => {},
+      setTargetAtTime: () => {},
+    });
+    class FakeAudioContext {
+      currentTime = 0;
+      sampleRate = 44100;
+      destination = {};
+      createGain() {
+        return { gain: makeParam(), connect: (target: unknown) => target };
+      }
+      createDynamicsCompressor() {
+        return { threshold: makeParam(), connect: (target: unknown) => target };
+      }
+      createBiquadFilter() {
+        return { type: '', Q: makeParam(), frequency: makeParam(), connect: (target: unknown) => target };
+      }
+      createOscillator() {
+        return {
+          type: '',
+          frequency: makeParam(),
+          detune: makeParam(),
+          connect: (target: unknown) => target,
+          start: () => {},
+          stop: () => {},
+        };
+      }
+      createBuffer(_channels: number, length: number) {
+        return { getChannelData: () => new Float32Array(length) };
+      }
+      createBufferSource() {
+        return { buffer: null, connect: (target: unknown) => target, start: () => {}, stop: () => {} };
+      }
+    }
+    (globalThis as { AudioContext?: unknown }).AudioContext = FakeAudioContext;
+    try {
+      const audio = new AudioEngine();
+      audio.noteOn(60, 0.8);
+      expect(audio.activeVoiceCount).toBe(1);
+      audio.noteOff(60);
+      expect(audio.activeVoiceCount).toBe(0);
+
+      audio.setSustain(true);
+      expect(audio.isSustainDown).toBe(true);
+      audio.noteOn(60, 0.7);
+      audio.noteOn(64, 0.7);
+      expect(audio.activeVoiceCount).toBe(2);
+
+      // Releasing key 60 keeps its voice ringing while pedal stays down, while 64 remains held down
+      audio.noteOff(60);
+      expect(audio.activeVoiceCount).toBe(2);
+
+      // Lifting sustain stops released key 60 but leaves still-pressed key 64 active
+      audio.setSustain(false);
+      expect(audio.isSustainDown).toBe(false);
+      expect(audio.activeVoiceCount).toBe(1);
+
+      audio.noteOff(64);
+      expect(audio.activeVoiceCount).toBe(0);
+    } finally {
+      if (prevAudioContext === undefined) {
+        delete (globalThis as { AudioContext?: unknown }).AudioContext;
+      } else {
+        (globalThis as { AudioContext?: unknown }).AudioContext = prevAudioContext;
+      }
+    }
+  });
 });
 

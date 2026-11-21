@@ -52,6 +52,8 @@ export class AudioEngine {
   private master: GainNode | null = null;
   private bgmBus: GainNode | null = null;
   private readonly voices = new Map<number, Voice>();
+  private readonly sustained = new Set<number>();
+  private sustainDown = false;
   private noise: AudioBuffer | null = null;
 
   private bgmOptions: Required<BgmOptions> | null = null;
@@ -298,48 +300,106 @@ export class AudioEngine {
     return this.ctx;
   }
 
+  get isSustainDown(): boolean {
+    return this.sustainDown;
+  }
+
+  get activeVoiceCount(): number {
+    return this.voices.size;
+  }
+
+  setSustain(down: boolean): void {
+    if (this.sustainDown === down) return;
+    this.sustainDown = down;
+    if (!down) {
+      const toRelease = [...this.sustained];
+      this.sustained.clear();
+      for (const midi of toRelease) {
+        this.releaseVoice(midi, 0.28);
+      }
+    }
+  }
+
   noteOn(midi: number, velocity: number): void {
     const ctx = this.context();
     if (!ctx || !this.master) return;
-    this.noteOff(midi, 0.02);
+    this.releaseVoice(midi, 0.025);
     const now = ctx.currentTime;
     const frequency = midiToFrequency(midi);
+    const vel = Math.max(0.08, Math.min(1, velocity));
+
     const gain = ctx.createGain();
-    const peak = 0.12 + velocity * 0.22;
-    const decay = 1.2 + Math.max(0, (72 - midi) / 24);
+    const peak = 0.1 + vel * 0.24;
+    const decay = 1.4 + Math.max(0, (76 - midi) / 18);
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.006);
-    gain.gain.exponentialRampToValueAtTime(peak * 0.35, now + 0.25);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + decay + 1.5);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.42, now + 0.14);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.18, now + 0.65);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + decay + 1.8);
+
+    const brightness = 0.45 + vel * 0.85;
+    const cutStart = Math.min(14000, Math.max(800, frequency * (5 + 6 * brightness)));
+    const cutSustain = Math.min(7000, Math.max(350, frequency * (1.8 + 1.6 * brightness)));
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(12000, frequency * 8), now);
-    filter.frequency.exponentialRampToValueAtTime(Math.min(8000, frequency * 3), now + 0.4);
+    filter.Q.value = 0.7;
+    filter.frequency.setValueAtTime(cutStart, now);
+    filter.frequency.exponentialRampToValueAtTime(cutSustain, now + 0.28);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, cutSustain * 0.55), now + decay + 1.2);
     filter.connect(gain).connect(this.master);
-    const partials: [OscillatorType, number, number][] = [
-      ['triangle', 1, 1],
-      ['sine', 2, 0.35],
-      ['sine', 3, 0.12],
-      ['sine', 4.01, 0.05],
+
+    const partials: [OscillatorType, number, number, number][] = [
+      ['triangle', 1, 0.88, -1.8],
+      ['sine', 1, 0.55, 1.8],
+      ['sine', 2.001, 0.36, 0],
+      ['sine', 3.003, 0.14, 0],
+      ['sine', 4.008, 0.06, 0],
+      ['sine', 5.015, 0.028, 0],
+      ['sine', 6.025, 0.012, 0],
     ];
-    const oscillators = partials.map(([type, ratio, level]) => {
+    const oscillators = partials.map(([type, ratio, level, detune]) => {
       const osc = ctx.createOscillator();
       const partialGain = ctx.createGain();
       osc.type = type;
       osc.frequency.value = frequency * ratio;
+      if (detune !== 0) osc.detune.value = detune;
       partialGain.gain.value = level;
       osc.connect(partialGain).connect(filter);
       osc.start(now);
-      osc.stop(now + decay + 1.6);
+      osc.stop(now + decay + 1.9);
       return osc;
     });
+
+    // Subtle 14ms felt-hammer strike transient
+    const hammer = ctx.createBufferSource();
+    hammer.buffer = this.noiseBuffer();
+    const hammerFilter = ctx.createBiquadFilter();
+    hammerFilter.type = 'bandpass';
+    hammerFilter.frequency.value = Math.min(4500, Math.max(450, frequency * 2.4));
+    hammerFilter.Q.value = 1.4;
+    const hammerGain = ctx.createGain();
+    hammerGain.gain.setValueAtTime(0.018 + vel * 0.032, now);
+    hammerGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
+    hammer.connect(hammerFilter).connect(hammerGain).connect(this.master);
+    hammer.start(now);
+    hammer.stop(now + 0.02);
+
     this.voices.set(midi, { gain, oscillators });
   }
 
   noteOff(midi: number, release = 0.25): void {
+    if (this.sustainDown && this.voices.has(midi)) {
+      this.sustained.add(midi);
+      return;
+    }
+    this.releaseVoice(midi, release);
+  }
+
+  private releaseVoice(midi: number, release: number): void {
     const voice = this.voices.get(midi);
     if (!voice || !this.ctx) return;
     this.voices.delete(midi);
+    this.sustained.delete(midi);
     const now = this.ctx.currentTime;
     voice.gain.gain.cancelScheduledValues(now);
     voice.gain.gain.setTargetAtTime(0, now, release / 3);

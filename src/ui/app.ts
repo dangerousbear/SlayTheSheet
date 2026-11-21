@@ -60,9 +60,13 @@ export class App {
 
     this.hub.subscribe({
       noteOn: (e) => {
-        if (this.shouldPlaySound(e.source)) this.audio.noteOn(e.midi, e.velocity);
+        if (this.shouldPlaySound(e.source)) {
+          this.audio.unlock();
+          this.audio.noteOn(e.midi, e.velocity);
+        }
       },
       noteOff: (e) => this.audio.noteOff(e.midi),
+      pedal: (down) => this.audio.setSustain(down),
     });
     const unlock = () => {
       this.audio.unlock();
@@ -194,6 +198,55 @@ export class App {
     return mode === 'on' || (mode === 'auto' && source !== 'midi');
   }
 
+  pianoSoundInfo(): { active: boolean; headerLabel: string; hudLabel: string; title: string } {
+    const mode = this.profile.settings.instrumentSound;
+    if (mode === 'on') {
+      return {
+        active: true,
+        headerLabel: '🔊 Piano: On',
+        hudLabel: '🎹 On',
+        title: 'Piano sound is ON for all inputs (MIDI + keys + mouse) — click to turn off',
+      };
+    }
+    if (mode === 'auto') {
+      return {
+        active: false,
+        headerLabel: '🎹 Piano: Auto',
+        hudLabel: '🎹 Auto',
+        title: 'Piano sound is Auto (keys/mouse only, silent for MIDI) — click to play for all inputs',
+      };
+    }
+    return {
+      active: false,
+      headerLabel: '🔇 Piano: Off',
+      hudLabel: '🎹 Off',
+      title: 'Piano sound is OFF — click to turn on for all inputs',
+    };
+  }
+
+  togglePianoSound(): void {
+    this.profile.settings.instrumentSound =
+      this.profile.settings.instrumentSound === 'on' ? 'off' : 'on';
+    this.save();
+  }
+
+  /** Wires an in-game HUD piano sound toggle button and keeps its state in sync. */
+  wirePianoToggle(btn: HTMLButtonElement): void {
+    const sync = () => {
+      const info = this.pianoSoundInfo();
+      btn.textContent = info.hudLabel;
+      btn.title = info.title;
+      btn.classList.toggle('active-pill', info.active);
+      btn.setAttribute('aria-pressed', String(info.active));
+    };
+    sync();
+    btn.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      this.togglePianoSound();
+      sync();
+    });
+  }
+
   toast(icon: string, title: string, detail = ''): void {
     const el = document.createElement('div');
     el.className = 'toast';
@@ -255,10 +308,12 @@ export class App {
     const midi = this.midiSummary();
     const kb = this.effectiveKeyboardInfo();
     const streak = this.profile.streak;
+    const piano = this.pianoSoundInfo();
     this.header.innerHTML = `
       <button class="brand" data-home>🎹 <span>Slay the <b>Sheet</b></span></button>
       <div class="topbar-right">
         <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Active range: ${esc(kb.label)} · Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
+        <button class="pill${piano.active ? ' active-pill' : ''}" data-header-piano title="${esc(piano.title)}" aria-pressed="${piano.active}">${piano.headerLabel}</button>
         <button class="pill" data-header-bgm title="${this.profile.settings.bgm ? 'Background music on — click to mute' : 'Background music muted — click to turn on'}" aria-pressed="${this.profile.settings.bgm}">${this.profile.settings.bgm ? '🎵 Music' : '🔇 Muted'}</button>
         <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
         <div class="level-badge" title="${level.into} / ${level.needed} XP">
@@ -271,6 +326,9 @@ export class App {
       void this.midi.retry().then((ok) => {
         if (!ok) this.toast('🎹', 'No MIDI keyboard found', 'Plug in a USB/Bluetooth keyboard and click again.');
       });
+    });
+    $(this.header, '[data-header-piano]').addEventListener('click', () => {
+      this.togglePianoSound();
     });
     $(this.header, '[data-header-bgm]').addEventListener('click', () => {
       this.profile.settings.bgm = !this.profile.settings.bgm;

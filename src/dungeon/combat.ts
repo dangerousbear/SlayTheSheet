@@ -9,6 +9,58 @@ export const BASE_DAMAGE: Record<HitJudgment, number> = { perfect: 10, great: 7,
 export const WINDUP_MS = 1500;
 export const MAX_ENRAGE = 4;
 export const ENRAGE_STEP = 0.25;
+/** Middle C separates F clef (< 60) and G clef (>= 60) during pre-battle staging. */
+export const CLEF_SPLIT_MIDI = 60;
+
+/**
+ * Requires the player to strike at least one F-clef (bass) note and one
+ * G-clef (treble) note before clearing pre-battle fog and starting the fight.
+ */
+export class BattleReadyGate {
+  private elapsedMs = 0;
+  private bassMidi: number | null = null;
+  private trebleMidi: number | null = null;
+
+  constructor(
+    readonly splitMidi = CLEF_SPLIT_MIDI,
+    readonly graceMs = 250,
+  ) {}
+
+  advance(dtMs: number): void {
+    this.elapsedMs += Math.max(0, dtMs);
+  }
+
+  get hasBass(): boolean {
+    return this.bassMidi !== null;
+  }
+
+  get hasTreble(): boolean {
+    return this.trebleMidi !== null;
+  }
+
+  get bassNote(): number | null {
+    return this.bassMidi;
+  }
+
+  get trebleNote(): number | null {
+    return this.trebleMidi;
+  }
+
+  get ready(): boolean {
+    return this.bassMidi !== null && this.trebleMidi !== null;
+  }
+
+  /** Registers a note press; returns true once both clefs are satisfied. */
+  noteOn(midi: number): boolean {
+    if (this.ready || this.elapsedMs < this.graceMs) return false;
+    if (midi < this.splitMidi) {
+      this.bassMidi ??= midi;
+    } else {
+      this.trebleMidi ??= midi;
+    }
+    return this.ready;
+  }
+}
 
 export interface DamageInput {
   judgment: HitJudgment;

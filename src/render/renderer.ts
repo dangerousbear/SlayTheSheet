@@ -29,6 +29,8 @@ export interface RenderOptions {
   hudHeight: number;
   /** Suppresses the default floating beat numbers on the score (e.g. when Battle countdown owns it). */
   hideCanvasCountIn?: boolean;
+  /** Keeps upcoming notes hidden behind atmospheric fog until staging completes. */
+  fogNotes?: boolean;
 }
 
 const COLOR = {
@@ -170,6 +172,8 @@ export class GameRenderer {
   private hitPulse = 0;
   private beatPulse = 0;
   private clock = 0;
+  private fogAlpha = 0;
+  private fogClearedAt: number | null = null;
   private readonly keyFlash = new Map<number, { color: string; time: number }>();
   private readonly pointerKeys = new Map<number, number>();
   private readonly resizeObserver: ResizeObserver;
@@ -185,6 +189,7 @@ export class GameRenderer {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
+    this.fogAlpha = options.fogNotes ? 1 : 0;
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
@@ -443,6 +448,13 @@ export class GameRenderer {
 
   frame(dtMs: number): void {
     this.clock += dtMs;
+    if (this.options.fogNotes) {
+      this.fogAlpha = 1;
+      this.fogClearedAt = null;
+    } else if (this.fogAlpha > 0) {
+      if (this.fogClearedAt === null) this.fogClearedAt = this.clock;
+      this.fogAlpha = Math.max(0, this.fogAlpha - dtMs / 480);
+    }
     this.updateEffects(dtMs);
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -456,6 +468,7 @@ export class GameRenderer {
     this.drawStaffLines(this.layout.paper.x, this.layout.paper.x + this.layout.paper.w);
     this.drawHitLine();
     this.drawMusic();
+    if (this.fogAlpha > 0.005) this.drawFog();
     this.drawHeader();
     this.drawEffects();
     this.drawCountIn();
@@ -997,6 +1010,54 @@ export class GameRenderer {
     }
   }
 
+  /** Covers upcoming notes with an opaque drifting mist while leaving the score header legible. */
+  private drawFog(): void {
+    const ctx = this.ctx;
+    const L = this.layout;
+    const s = L.s;
+    const startX = L.headerRight - 0.5 * s;
+    const fogEnd = L.paper.x + L.paper.w;
+    const fogW = Math.max(0, fogEnd - startX);
+    if (fogW <= 0) return;
+
+    const topY = L.paper.y;
+    const h = L.paper.h;
+    const fadeW = Math.min(2.4 * s, fogW * 0.25);
+    const fadeStop = Math.min(0.25, fadeW / fogW);
+
+    ctx.save();
+    ctx.globalAlpha = this.fogAlpha;
+    ctx.beginPath();
+    ctx.rect(startX, topY, fogW, h);
+    ctx.clip();
+
+    const veil = ctx.createLinearGradient(startX, 0, fogEnd, 0);
+    veil.addColorStop(0, 'rgba(235, 229, 224, 0)');
+    veil.addColorStop(fadeStop, 'rgba(232, 226, 234, 0.99)');
+    veil.addColorStop(0.55, 'rgba(222, 215, 232, 0.99)');
+    veil.addColorStop(1, 'rgba(212, 204, 226, 0.99)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(startX, topY, fogW, h);
+
+    // Subtle drifting mist wisps inside the opaque fog zone
+    const t = this.clock * 0.00045;
+    for (let i = 0; i < 6; i++) {
+      const spanX = Math.max(1, fogW - fadeW);
+      const cx = startX + fadeW + ((i * 0.19 + Math.sin(t * (0.7 + i * 0.15) + i * 1.4) * 0.08 + 1) % 1) * spanX;
+      const cy = topY + h * (0.18 + ((i * 0.17) % 0.7)) + Math.cos(t * 0.9 + i * 2.1) * s * 0.9;
+      const r = h * (0.28 + (i % 3) * 0.09);
+      const puff = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      const tint = i % 2 === 0 ? '248, 244, 255' : '196, 181, 253';
+      puff.addColorStop(0, `rgba(${tint}, ${i % 2 === 0 ? 0.34 : 0.2})`);
+      puff.addColorStop(1, `rgba(${tint}, 0)`);
+      ctx.fillStyle = puff;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private drawHeader(): void {
     const ctx = this.ctx;
     const L = this.layout;
@@ -1020,7 +1081,15 @@ export class GameRenderer {
 
     const key = this.session.source.key;
     const keyInfo = describeKeySignature(key);
-    const introGlow = this.clock < 3800 ? Math.max(0, 1 - this.clock / 3800) : 0;
+    let introGlow = 0;
+    if (this.options.fogNotes) {
+      introGlow = 0.85;
+    } else if (this.fogClearedAt !== null) {
+      const sinceClear = Math.max(0, this.clock - this.fogClearedAt);
+      introGlow = sinceClear < 3800 ? Math.max(0, 1 - sinceClear / 3800) : 0;
+    } else {
+      introGlow = this.clock < 3800 ? Math.max(0, 1 - this.clock / 3800) : 0;
+    }
     const keyCount = Math.abs(key.fifths);
 
     for (const staff of L.staves) {

@@ -1,5 +1,5 @@
 import { heroClassById } from '../dungeon/classes';
-import { Combat, type CombatEvent } from '../dungeon/combat';
+import { BattleReadyGate, CLEF_SPLIT_MIDI, Combat, type CombatEvent } from '../dungeon/combat';
 import { syncMetaUnlocks } from '../dungeon/meta';
 import { instantiate, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
@@ -45,6 +45,7 @@ export class FightController {
   private readonly renderer!: GameRenderer;
   private readonly battle!: BattleRenderer;
   private readonly renderOpts!: RenderOptions;
+  private readonly readyGate!: BattleReadyGate;
   private readonly el!: {
     game: HTMLElement;
     mult: HTMLElement;
@@ -54,6 +55,9 @@ export class FightController {
     flowBar: HTMLElement;
     bpmChip: HTMLElement;
     countdown: HTMLElement;
+    stagingPrompt: HTMLElement;
+    readyBass: HTMLElement;
+    readyTreble: HTMLElement;
     countdownDigit: HTMLElement;
     pause: HTMLElement;
   };
@@ -62,6 +66,7 @@ export class FightController {
   private lastFrame = 0;
   private endTimer = 0;
   private countdownTimer = 0;
+  private phase: 'staging' | 'countdown' | 'active' = 'staging';
   private paused = false;
   private lastMultiplier = 1;
   private finishing = false;
@@ -112,6 +117,14 @@ export class FightController {
       generator,
     );
 
+    const pianoRange = pianoRangeFor(this.spec.difficulty);
+    const [lowMidi, highMidi] = pianoRange;
+    const splitMidi =
+      lowMidi < CLEF_SPLIT_MIDI && highMidi >= CLEF_SPLIT_MIDI
+        ? CLEF_SPLIT_MIDI
+        : Math.ceil((lowMidi + highMidi) / 2);
+    this.readyGate = new BattleReadyGate(splitMidi);
+
     const bh = battleHeight();
     root.innerHTML = `
       <div class="game dungeon-fight" style="--battle-h:${bh}px">
@@ -127,6 +140,7 @@ export class FightController {
           <div class="hud-right">
             <button class="btn potion-btn" data-potion title="Drink Healing Potion (+${POTION_HEAL} HP)">🧪 ×${run.hero.potions}</button>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Fury</span><div class="bar"><i></i></div></div>
+            <button class="pill hud-piano-pill" data-piano-toggle></button>
             <button class="icon-btn" data-metro-toggle title="Metronome click (on/off)">${settings.metronome ? '⏱️' : '🔕'}</button>
             <button class="icon-btn" data-bgm-toggle title="Background music in ${esc(keyInfo.title)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
@@ -148,7 +162,15 @@ export class FightController {
               ${def.music ? `<span class="countdown-style-pill">${esc(def.music.styleLabel)}</span>` : ''}
             </div>
           </div>
-          <div class="countdown-digit" data-countdown-digit><span>4</span></div>
+          <div class="battle-ready-box" data-staging-prompt>
+            <div class="ready-instruction">Play at least one <b>F clef</b> and one <b>G clef</b> note to clear the fog &amp; begin</div>
+            <div class="ready-clefs">
+              <span class="ready-clef-pill" data-ready-bass>𝄢 F Clef (&lt; ${esc(midiLabel(splitMidi))})</span>
+              <span class="ready-clef-pill" data-ready-treble>𝄞 G Clef (≥ ${esc(midiLabel(splitMidi))})</span>
+            </div>
+            <div class="ready-subhint">Computer keys: Z / X shifts octave · or click piano keys below</div>
+          </div>
+          <div class="countdown-digit hidden" data-countdown-digit></div>
         </div>
         <div class="overlay hidden" data-pause-menu>
           <div class="panel">
@@ -177,6 +199,9 @@ export class FightController {
       flowBar: $(root, '.meter.flow i'),
       bpmChip: $(root, '[data-fight-bpm]'),
       countdown: $(root, '[data-battle-countdown]'),
+      stagingPrompt: $(root, '[data-staging-prompt]'),
+      readyBass: $(root, '[data-ready-bass]'),
+      readyTreble: $(root, '[data-ready-treble]'),
       countdownDigit: $(root, '[data-countdown-digit]'),
       pause: $(root, '[data-pause-menu]'),
     };
@@ -195,9 +220,10 @@ export class FightController {
       keyHints: settings.keyHints,
       showPiano: settings.showPiano,
       zoom: settings.zoom,
-      pianoRange: pianoRangeFor(this.spec.difficulty),
+      pianoRange,
       hudHeight: bh + 8,
       hideCanvasCountIn: true,
+      fogNotes: true,
     };
 
     this.renderer = new GameRenderer($(root, '.score-canvas') as HTMLCanvasElement, this.session, app.hub, this.renderOpts);
@@ -220,12 +246,17 @@ export class FightController {
       this.combat.on((event) => this.onCombatEvent(event)),
       app.hub.subscribe({
         noteOn: (e) => {
-          if (!this.paused && this.combat.outcome === null) {
-            this.session.noteOn(e.midi);
+          if (this.paused || this.combat.outcome !== null) return;
+          if (this.phase === 'staging') {
+            const completed = this.readyGate.noteOn(e.midi);
+            this.updateReadyPrompt();
+            if (completed) this.beginCountdown();
+            return;
           }
+          this.session.noteOn(e.midi);
         },
         pedal: (down) => {
-          if (down && !this.paused && this.session.beat >= 0 && this.combat.outcome === null) {
+          if (down && !this.paused && this.phase === 'active' && this.combat.outcome === null) {
             this.session.activateFlow();
           }
         },
@@ -233,6 +264,8 @@ export class FightController {
       }),
     );
     app.setKeyboardActive(true);
+
+    app.wirePianoToggle($(root, '[data-piano-toggle]') as HTMLButtonElement);
 
     this.el.potion.addEventListener('click', () => {
       this.el.potion.blur();
@@ -363,14 +396,37 @@ export class FightController {
     );
   }
 
+  private beginCountdown(): void {
+    if (this.phase !== 'staging') return;
+    this.phase = 'countdown';
+    this.renderOpts.fogNotes = false;
+    this.el.stagingPrompt.classList.add('hidden');
+    this.el.countdownDigit.classList.remove('hidden');
+  }
+
+  private updateReadyPrompt(): void {
+    const { bassNote, trebleNote, splitMidi } = this.readyGate;
+    this.el.readyBass.classList.toggle('done', bassNote !== null);
+    this.el.readyBass.textContent =
+      bassNote !== null ? `✓ 𝄢 F Clef · ${midiLabel(bassNote)}` : `𝄢 F Clef (< ${midiLabel(splitMidi)})`;
+    this.el.readyTreble.classList.toggle('done', trebleNote !== null);
+    this.el.readyTreble.textContent =
+      trebleNote !== null ? `✓ 𝄞 G Clef · ${midiLabel(trebleNote)}` : `𝄞 G Clef (≥ ${midiLabel(splitMidi)})`;
+  }
+
   private readonly frame = (now: number): void => {
     if (this.destroyed) return;
     const dt = this.lastFrame ? Math.min(100, now - this.lastFrame) : 16;
     this.lastFrame = now;
     if (!this.paused && this.combat.outcome === null) {
-      this.session.update(dt);
-      if (this.session.beat >= 0) {
-        this.combat.update(dt);
+      if (this.phase === 'staging') {
+        this.readyGate.advance(dt);
+      } else {
+        this.session.update(dt);
+        if (this.session.beat >= 0) {
+          this.phase = 'active';
+          this.combat.update(dt);
+        }
       }
     }
     const visualDt = this.paused ? 0 : dt;
