@@ -3,6 +3,7 @@ import { type KeyValueStorage, loadProfile } from '../game/profile';
 import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
 import { presetById } from '../music/difficulty';
 import type { MusicSource, NoteEvent } from '../music/generator';
+import { pickPromptNotes } from '../music/notePrompt';
 import { createRng } from '../music/rng';
 import { keyByName, spellMidi } from '../music/theory';
 import { Combat, type CombatEvent, heroDamage } from './combat';
@@ -15,7 +16,9 @@ import {
   combatOptionsFor,
   completeFight,
   createRun,
+  describeFightMusic,
   endRun,
+  fightDepth,
   fightDifficulty,
   generateFloor,
   pickBossRelics,
@@ -370,3 +373,82 @@ describe('Biome Auras, Boss Relics, Act Portals & Backward-Compatible Saves', ()
     expect(loaded.dungeon.startBiomeId).toBe('random');
   });
 });
+
+describe('Progressive Sheet Music Difficulty Escalation', () => {
+  it('escalates range, keys, rhythm, leaps, accidentals, chords, and prompt notes cleanly from Act 1 Row 0 to Act 3 Boss', () => {
+    const meta = createDungeonProfile();
+    const run = createRun(42, 'beginner', presetById('beginner').settings, meta);
+    run.biomeId = 'catacombs';
+
+    const span = (r: [number, number]) => r[1] - r[0] + 1;
+
+    // Act 1 Row 0 fight matches base Beginner
+    const row0Node = { ...run.map.rows[0][0], row: 0, type: 'fight' as const };
+    expect(fightDepth(run, row0Node)).toBe(0);
+    const d0 = fightDifficulty(run, row0Node);
+    const m0 = describeFightMusic(d0);
+    expect(span(d0.trebleRange)).toBe(5); // C4-G4
+    expect(d0.keys).toEqual(['C']);
+    expect(d0.rhythm).toBe(0);
+    expect(d0.maxLeap).toBe(2);
+    expect(d0.accidentalChance).toBe(0);
+    expect(d0.maxChordSize).toBe(1);
+
+    // Late Act 1 (Row 8) expands range, adds accidentals, rhythms, key signatures, and unlocks 2-note chords
+    const lateAct1Node = { ...row0Node, row: 8, type: 'fight' as const };
+    expect(fightDepth(run, lateAct1Node)).toBe(8);
+    const d1Late = fightDifficulty(run, lateAct1Node);
+    const m1Late = describeFightMusic(d1Late);
+    expect(span(d1Late.trebleRange)).toBeGreaterThan(span(d0.trebleRange));
+    expect(d1Late.keys.length).toBeGreaterThan(1);
+    expect(d1Late.rhythm).toBe(1);
+    expect(d1Late.maxLeap).toBeGreaterThan(d0.maxLeap);
+    expect(d1Late.accidentalChance).toBeGreaterThan(0);
+    expect(d1Late.maxChordSize).toBe(2);
+    expect(d1Late.chordChance).toBeGreaterThan(0);
+    expect(m1Late.rating).toBeGreaterThan(m0.rating);
+
+    // Act 1 Boss escalates further and removes C-major from key pool
+    const bossAct1Node = { ...run.map.rows[run.map.rows.length - 1][0], row: 11, type: 'boss' as const };
+    const d1Boss = fightDifficulty(run, bossAct1Node);
+    const m1Boss = describeFightMusic(d1Boss);
+    expect(d1Boss.keys).not.toContain('C');
+    expect(d1Boss.rhythm).toBeGreaterThanOrEqual(2);
+    expect(d1Boss.maxLeap).toBeGreaterThan(d1Late.maxLeap);
+    expect(m1Boss.rating).toBeGreaterThan(m1Late.rating);
+
+    // Act 2 mid increases further over late Act 1
+    run.floor = 1;
+    const midAct2Node = { ...row0Node, row: 6, type: 'fight' as const };
+    const d2Mid = fightDifficulty(run, midAct2Node);
+    const m2Mid = describeFightMusic(d2Mid);
+    expect(span(d2Mid.trebleRange)).toBeGreaterThan(span(d1Late.trebleRange));
+    expect(m2Mid.rating).toBeGreaterThan(m1Late.rating);
+
+    // Act 3 Boss reaches peak difficulty: triads, dotted rhythms, multiple sharps/flats, wide range
+    run.floor = 2;
+    const bossAct3Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
+    expect(fightDepth(run, bossAct3Node)).toBe(40);
+    const d3Boss = fightDifficulty(run, bossAct3Node);
+    const m3Boss = describeFightMusic(d3Boss);
+    expect(d3Boss.rhythm).toBe(3);
+    expect(d3Boss.maxChordSize).toBe(3);
+    expect(d3Boss.chordChance).toBeGreaterThan(d1Boss.chordChance);
+    expect(d3Boss.maxLeap).toBe(9);
+    expect(d3Boss.bpm).toBeGreaterThan(d0.bpm);
+    expect(m3Boss.rating).toBeGreaterThan(m2Mid.rating);
+    expect(m3Boss.rating).toBeGreaterThan(m1Boss.rating);
+
+    // pickPromptNotes produces valid unique prompt choices across every escalation tier
+    for (const d of [d0, d1Late, d1Boss, d2Mid, d3Boss]) {
+      expect(pickPromptNotes(d, 4, createRng(77))).toHaveLength(4);
+    }
+
+    // Grand staff preset also ramps handsTogether probability
+    const easyRun = createRun(43, 'easy', presetById('easy').settings, meta);
+    easyRun.floor = 1;
+    const dGrand = fightDifficulty(easyRun, { ...row0Node, row: 6, type: 'elite' });
+    expect(dGrand.handsTogether).toBeGreaterThan(presetById('easy').settings.handsTogether);
+  });
+});
+

@@ -1,7 +1,13 @@
 import type { Settings } from '../game/profile';
 import { FLOW_MAX, type GameSession } from '../game/session';
-import { type DifficultySettings, cloneSettings } from '../music/difficulty';
+import {
+  type DifficultySettings,
+  type RhythmLevel,
+  cloneSettings,
+  difficultyRating,
+} from '../music/difficulty';
 import { type Rng, createRng } from '../music/rng';
+import { d, keyByName, keysUpTo, pitchFromDiatonic, pitchLabel } from '../music/theory';
 import { type HeroClassId, heroClassById } from './classes';
 import { eventById, eventsForBiome } from './events';
 import { type DungeonProfile, recordDiscoveredRelic, recordVisitedBiome } from './meta';
@@ -416,18 +422,98 @@ export function combatOptionsFor(
   };
 }
 
+export function fightDepth(run: RunState, node: Pick<MapNode, 'row' | 'type'>): number {
+  const actBase = run.floor * 12;
+  const rowStep = Math.max(0, node.row);
+  const tierStep = node.type === 'boss' ? 5 : node.type === 'elite' ? 3 : 0;
+  return actBase + rowStep + tierStep;
+}
+
 export function fightDifficulty(run: RunState, node: MapNode): DifficultySettings {
   const s = cloneSettings(run.difficulty);
-  if (node.type === 'elite' || node.type === 'boss') {
-    s.accidentalChance = Math.min(0.3, s.accidentalChance + 0.05);
-    s.maxLeap = Math.min(9, s.maxLeap + 1);
-    if (s.maxChordSize > 1) s.chordChance = Math.min(1, s.chordChance + 0.1);
+  const depth = fightDepth(run, node);
+
+  // 1. Expand treble & bass note ranges smoothly toward full ledger-line spans
+  const downSteps = Math.min(6, Math.floor(depth / 4));
+  const upSteps = Math.min(11, Math.floor((depth + 1) / 3));
+  s.trebleRange = [Math.max(d('F3'), s.trebleRange[0] - downSteps), Math.min(d('A6'), s.trebleRange[1] + upSteps)];
+  s.bassRange = [Math.max(d('A1'), s.bassRange[0] - downSteps), Math.min(d('A4'), s.bassRange[1] + upSteps)];
+
+  // 2. Introduce more sharps/flats in key signatures; favor non-C keys deeper in the run
+  const baseFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
+  const extraFifths = depth >= 30 ? 4 : depth >= 22 ? 3 : depth >= 12 ? 2 : depth >= 4 ? 1 : 0;
+  if (extraFifths > 0) {
+    const allKeys = keysUpTo(Math.min(7, baseFifths + extraFifths));
+    if ((depth >= 12 || node.type === 'elite' || node.type === 'boss') && allKeys.length > 1) {
+      s.keys = allKeys.filter((k) => k !== 'C');
+    } else {
+      s.keys = allKeys;
+    }
   }
+
+  // 3. Rhythm complexity (quarters -> halves/wholes -> eighths -> dotted)
+  const rhythmGain = depth >= 22 ? 3 : depth >= 10 ? 2 : depth >= 3 ? 1 : 0;
+  s.rhythm = Math.min(3, s.rhythm + rhythmGain) as RhythmLevel;
+
+  // 4. Melodic leaps
+  const leapGain = Math.floor(depth / 5) + (node.type === 'boss' || node.type === 'elite' ? 1 : 0);
+  s.maxLeap = Math.min(9, s.maxLeap + leapGain);
+
+  // 5. Chromatic accidentals
+  const accGain = depth * 0.006 + (node.type === 'boss' ? 0.04 : node.type === 'elite' ? 0.03 : 0);
+  s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + accGain).toFixed(3)));
+
+  // 6. Harmonic chords (2-note chords from depth >= 5; triads later)
+  if (depth >= 5) {
+    s.maxChordSize = Math.max(s.maxChordSize, 2) as 1 | 2 | 3;
+  }
+  if (depth >= 24 || (depth >= 16 && run.difficulty.maxChordSize >= 2)) {
+    s.maxChordSize = Math.max(s.maxChordSize, 3) as 1 | 2 | 3;
+  }
+  if (s.maxChordSize > 1 && depth >= 5) {
+    const chordGain = (depth - 3) * 0.008 + (node.type === 'boss' ? 0.06 : node.type === 'elite' ? 0.04 : 0);
+    s.chordChance = Math.min(0.5, Number((s.chordChance + chordGain).toFixed(3)));
+  }
+
+  // 7. Two-hand coordination on Grand Staff
+  if (s.clefMode === 'grand' && depth >= 6) {
+    const htGain = (depth - 4) * 0.01 + (node.type === 'boss' ? 0.06 : 0);
+    s.handsTogether = Math.min(0.75, Number((s.handsTogether + htGain).toFixed(3)));
+  }
+
+  // 8. Tempo / scrolling pacing
+  s.bpm = Math.min(132, Math.round(s.bpm + depth * 0.8));
+
+  // 9. Astral Spire biome challenge aura
   if (runBiome(run).id === 'astral') {
-    s.accidentalChance = Math.min(0.35, s.accidentalChance + 0.05);
+    s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + 0.05).toFixed(3)));
     s.maxLeap = Math.min(9, s.maxLeap + 1);
   }
   return s;
+}
+
+export function describeFightMusic(s: DifficultySettings): { rating: number; summary: string } {
+  const rating = difficultyRating(s);
+  const lo = s.clefMode === 'treble' ? s.trebleRange[0] : s.bassRange[0];
+  const hi = s.clefMode === 'bass' ? s.bassRange[1] : s.trebleRange[1];
+  const spanLabel = `${pitchLabel(pitchFromDiatonic(lo))}–${pitchLabel(pitchFromDiatonic(hi))}`;
+  const parts: string[] = [spanLabel];
+
+  const maxFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
+  if (maxFifths > 0) parts.push(`${maxFifths}♯/♭`);
+
+  if (s.rhythm === 3) parts.push('Dotted');
+  else if (s.rhythm === 2) parts.push('8ths');
+  else if (s.rhythm === 1) parts.push('Halves');
+
+  if (s.maxChordSize >= 3 && s.chordChance > 0) parts.push('Triads');
+  else if (s.maxChordSize >= 2 && s.chordChance > 0) parts.push('Chords');
+
+  if (s.clefMode === 'grand' && s.handsTogether >= 0.25 && parts.length < 4) {
+    parts.push('2-Hand');
+  }
+
+  return { rating, summary: parts.slice(0, 4).join(' · ') };
 }
 
 export function shopDiscountFor(meta?: DungeonProfile): number {

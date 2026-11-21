@@ -8,6 +8,7 @@ import {
   POTION_HEAL,
   combatOptionsFor,
   completeFight,
+  describeFightMusic,
   endRun,
   fightDifficulty,
   nodeById,
@@ -92,6 +93,12 @@ export class FightController {
       timed: false,
     };
 
+    const settings = app.profile.settings;
+    const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
+    const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
+    const musicInfo = describeFightMusic(this.spec.difficulty);
+    this.session = new GameSession(sessionConfigFor(this.spec, settings), generator);
+
     const bh = battleHeight();
     root.innerHTML = `
       <div class="game dungeon-fight" style="--battle-h:${bh}px">
@@ -101,6 +108,7 @@ export class FightController {
           <div class="hud-left">
             <div class="fight-room">Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
+            <span class="biome-aura-chip fight-music-chip" title="${esc(musicInfo.summary)}">🎼 ${esc(generator.key.name)} · Lv ${musicInfo.rating}</span>
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
           </div>
           <div class="hud-right">
@@ -136,11 +144,6 @@ export class FightController {
       flowBar: $(root, '.meter.flow i'),
       pause: $(root, '[data-pause-menu]'),
     };
-
-    const settings = app.profile.settings;
-    const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
-    const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
-    this.session = new GameSession(sessionConfigFor(this.spec, settings), generator);
 
     const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon));
     const resonance = computeResonance(app.profile);

@@ -39,7 +39,9 @@ import {
   claimReward,
   closeEvent,
   createRun,
+  describeFightMusic,
   endRun,
+  fightDifficulty,
   leaveShop,
   nodeById,
   openEvent,
@@ -772,13 +774,14 @@ function renderCamp(app: App): void {
   });
 }
 
-function nodeDetail(node: MapNode): { title: string; detail: string } {
+function nodeDetail(run: RunState, node: MapNode): { title: string; detail: string } {
   if ((node.type === 'fight' || node.type === 'elite' || node.type === 'boss') && node.monsterId) {
     const def = monsterById(node.monsterId);
     const prefix = node.type === 'boss' ? 'Act Boss' : node.type === 'elite' ? 'Elite Monster' : 'Battle';
+    const music = describeFightMusic(fightDifficulty(run, node));
     return {
       title: def.name,
-      detail: `${prefix} · ${def.hp} HP`,
+      detail: `${prefix} · ${def.hp} HP · 🎼 Lv ${music.rating} (${music.summary})`,
     };
   }
   if (node.type === 'event') return { title: 'Mystery Room', detail: 'Random encounter' };
@@ -873,7 +876,7 @@ function renderActiveRun(app: App, run: RunState): void {
               availNodes.length > 0
                 ? availNodes
                     .map((node, i) => {
-                      const info = nodeDetail(node);
+                      const info = nodeDetail(run, node);
                       return `
                         <button class="path-choice-card type-${node.type}" data-choice-node="${node.id}">
                           <span class="choice-idx">${i + 1}</span>
@@ -1064,7 +1067,8 @@ function renderActiveRun(app: App, run: RunState): void {
     if (canDrinkPotion) {
       entries.push({ key: 'potion', onSelect: drinkPotion });
     }
-    mountNoteChoices(app, app.screen, run.difficulty, entries, {
+    const mapDifficulty = availNodes.length > 0 ? fightDifficulty(run, availNodes[0]) : run.difficulty;
+    mountNoteChoices(app, app.screen, mapDifficulty, entries, {
       defaultHint: 'Hover a path to preview where it leads.',
     });
   }
