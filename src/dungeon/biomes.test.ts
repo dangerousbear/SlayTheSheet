@@ -401,36 +401,45 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     expect(d0.accidentalChance).toBe(0);
     expect(d0.maxChordSize).toBe(1);
 
-    // Late Act 1 (Row 8) expands range, adds accidentals, rhythms, key signatures, and unlocks 2-note chords
+    // Late Act 1 (Row 8) expands range, leaps, and adds half/whole notes — still in C major
     const lateAct1Node = { ...row0Node, row: 8, type: 'fight' as const };
     expect(fightDepth(run, lateAct1Node)).toBe(8);
     const d1Late = fightDifficulty(run, lateAct1Node);
     const m1Late = describeFightMusic(d1Late);
     expect(span(d1Late.trebleRange)).toBeGreaterThan(span(d0.trebleRange));
-    expect(d1Late.keys.length).toBeGreaterThan(1);
+    expect(d1Late.keys).toEqual(['C']);
     expect(d1Late.rhythm).toBe(1);
     expect(d1Late.maxLeap).toBeGreaterThan(d0.maxLeap);
-    expect(d1Late.accidentalChance).toBeGreaterThan(0);
-    expect(d1Late.maxChordSize).toBe(2);
-    expect(d1Late.chordChance).toBeGreaterThan(0);
+    expect(d1Late.handsTogether).toBe(0);
     expect(m1Late.rating).toBeGreaterThan(m0.rating);
 
-    // Act 1 Boss escalates further and removes C-major from key pool
+    // Act 1 Boss introduces first accidentals & gentle 2-note chords, while keeping Act 1 in C major & single-hand
     const bossAct1Node = { ...run.map.rows[run.map.rows.length - 1][0], row: 11, type: 'boss' as const };
     const d1Boss = fightDifficulty(run, bossAct1Node);
     const m1Boss = describeFightMusic(d1Boss);
-    expect(d1Boss.keys).not.toContain('C');
-    expect(d1Boss.rhythm).toBeGreaterThanOrEqual(2);
+    expect(d1Boss.keys).toEqual(['C']);
+    expect(d1Boss.rhythm).toBe(1);
+    expect(d1Boss.accidentalChance).toBeGreaterThan(0);
+    expect(d1Boss.maxChordSize).toBe(2);
+    expect(d1Boss.chordChance).toBeGreaterThan(0);
     expect(d1Boss.maxLeap).toBeGreaterThan(d1Late.maxLeap);
     expect(m1Boss.rating).toBeGreaterThan(m1Late.rating);
 
-    // Act 2 mid increases further over late Act 1
+    // Act 2 mid unlocks key signatures, eighth notes, and two-hand coordination
     run.floor = 1;
     const midAct2Node = { ...row0Node, row: 6, type: 'fight' as const };
     const d2Mid = fightDifficulty(run, midAct2Node);
     const m2Mid = describeFightMusic(d2Mid);
     expect(span(d2Mid.trebleRange)).toBeGreaterThan(span(d1Late.trebleRange));
+    expect(d2Mid.keys.length).toBeGreaterThan(1);
+    expect(d2Mid.rhythm).toBe(2);
+    expect(d2Mid.handsTogether).toBeGreaterThan(0);
     expect(m2Mid.rating).toBeGreaterThan(m1Late.rating);
+
+    // Act 2 Boss escalates key signatures further and removes C major from the key pool
+    const bossAct2Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
+    const d2Boss = fightDifficulty(run, bossAct2Node);
+    expect(d2Boss.keys).not.toContain('C');
 
     // Act 3 Boss reaches peak difficulty: triads, dotted rhythms, multiple sharps/flats, wide range
     run.floor = 2;
@@ -451,7 +460,7 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
       expect(pickPromptNotes(d, 4, createRng(77))).toHaveLength(4);
     }
 
-    // Grand staff preset also ramps handsTogether probability
+    // Grand staff preset also ramps handsTogether probability in Act 2+
     const easyRun = createRun(43, 'easy', presetById('easy').settings, meta);
     easyRun.floor = 1;
     const dGrand = fightDifficulty(easyRun, { ...row0Node, row: 6, type: 'elite' });
@@ -465,30 +474,38 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     expect(d0.maxChordSize).toBe(1);
     expect(d0.chordChance).toBe(0);
 
-    // Tempo monster (Skeletal Drummer): faster single notes, stays in C major on Row 0 without eighths spike
+    // Speed monster (Skeletal Drummer): faster single notes, stays in C major & capped <= 66 BPM in Act I
     const dDrummer = monsterFightDifficulty(run, row0Node, monsterById('skeletal-drummer'));
     expect(dDrummer.keys).toEqual(['C']);
     expect(dDrummer.bpm).toBeGreaterThan(d0.bpm);
+    expect(dDrummer.bpm).toBeLessThanOrEqual(66);
     expect(dDrummer.maxChordSize).toBe(1);
     expect(dDrummer.chordChance).toBe(0);
     expect(dDrummer.rhythm).toBe(0);
 
-    // Brutish chord monster (Crypt Bass Toad): slower tempo in exchange for 2-note bass chords
+    // Brutish chord monster (Crypt Bass Toad): slower tempo in exchange for gentle 2-note bass chords
     const dToad = monsterFightDifficulty(run, row0Node, monsterById('crypt-toad'));
     expect(dToad.keys).toEqual(['C']);
     expect(dToad.bpm).toBeLessThan(d0.bpm);
     expect(dToad.maxChordSize).toBe(2);
     expect(dToad.chordChance).toBeGreaterThan(0);
+    expect(dToad.chordChance).toBeLessThanOrEqual(0.28);
     expect(dToad.handBias).toBe('bass');
 
-    // Flat-key monster (Flat Bat): shifts key signature to F major, stays single-note without grace notes
-    const dFlatBat = monsterFightDifficulty(run, row0Node, monsterById('flat-bat'));
-    expect(dFlatBat.keys.some((k) => k === 'F')).toBe(true);
-    expect(dFlatBat.maxChordSize).toBe(1);
-    expect(dFlatBat.graceChance ?? 0).toBe(0);
-    expect(dFlatBat.handBias).toBe('treble');
+    // Flat Bat stays in C major with sneaky flat accidentals in Act I, then switches to flat key signatures in Act II
+    const dFlatBatAct1 = monsterFightDifficulty(run, row0Node, monsterById('flat-bat'));
+    expect(dFlatBatAct1.keys).toEqual(['C']);
+    expect(dFlatBatAct1.accidentalChance).toBeGreaterThan(0);
+    expect(dFlatBatAct1.maxChordSize).toBe(1);
+    expect(dFlatBatAct1.graceChance ?? 0).toBe(0);
+    expect(dFlatBatAct1.handBias).toBe('treble');
 
-    // Grace-note monster (Trill Jester): calm tempo, grace notes enabled, stays single-note
+    run.floor = 1;
+    const dFlatBatAct2 = monsterFightDifficulty(run, midAct2Node, monsterById('flat-bat'));
+    expect(dFlatBatAct2.keys.some((k) => k === 'F')).toBe(true);
+    run.floor = 0;
+
+    // Grace-note monster (Trill Jester): calm tempo, gentle grace notes, stays single-note
     const dJester = monsterFightDifficulty(run, row0Node, monsterById('trill-imp'));
     expect(dJester.keys).toEqual(['C']);
     expect(dJester.bpm).toBeLessThanOrEqual(d0.bpm);

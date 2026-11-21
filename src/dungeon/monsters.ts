@@ -175,9 +175,10 @@ export const MONSTERS: readonly MonsterDef[] = [
     intervalMs: 6000,
     traits: ['swift'],
     music: {
-      styleLabel: 'Flat Wing · Flat Keys, Single Notes',
+      styleLabel: 'Flat Wing · Treble Singles & Sneaky Flats',
       keys: ['F', 'B♭'],
       bpmMult: 1.04,
+      accidentalBonus: 0.08,
       chordCap: 1,
       handBias: 'treble',
     },
