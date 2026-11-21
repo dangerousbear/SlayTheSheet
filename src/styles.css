@@ -2615,6 +2615,10 @@ input[type='range'] {
   flex-shrink: 0;
 }
 
+.boss-preview-canvas.mystery {
+  filter: brightness(0) opacity(0.45);
+}
+
 .biome-boss-info {
   min-width: 0;
   display: flex;

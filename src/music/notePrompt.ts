@@ -5,6 +5,7 @@ import type { Rng } from './rng';
 import {
   type Alter,
   type Clef,
+  type KeySignature,
   type Pitch,
   keyAlter,
   keyByName,
@@ -23,6 +24,7 @@ export interface NotePrompt {
 export interface PickPromptOptions {
   acceptAnyOctave?: boolean;
   weakness?: WeaknessFn;
+  key?: KeySignature;
 }
 
 function mod12(midi: number): number {
@@ -49,7 +51,7 @@ export function pickPromptNotes(
   const weakness = opts.weakness;
   const [minMidi, maxMidi] = difficulty.keyboardRange ?? [21, 108];
   const clefs: Clef[] = difficulty.clefMode === 'grand' ? ['treble', 'bass'] : [difficulty.clefMode];
-  const key = keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
+  const key = opts.key ?? keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
 
   const dedupKey = (midi: number) => (acceptAnyOctave ? mod12(midi) : midi);
   const seen = new Set<number>();

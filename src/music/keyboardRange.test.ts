@@ -180,5 +180,48 @@ describe('Grand Staff default & Key-synced Background Music Engine', () => {
     audio.stopBgm();
     expect(audio.bgmState).toBeNull();
   });
+
+  it('supports explore BGM style, preserves step continuity in the same style, and respects explicit prompt keys', () => {
+    const audio = new AudioEngine();
+    audio.startBgm({ key: keyByName('D'), bpm: 70, style: 'explore' });
+    expect(audio.bgmState).toMatchObject({
+      key: { name: 'D', fifths: 2 },
+      bpm: 70,
+      style: 'explore',
+      intense: false,
+      paused: false,
+    });
+
+    (audio as unknown as { bgmStep: number }).bgmStep = 6;
+    audio.startBgm({ key: keyByName('F'), bpm: 72, style: 'explore' });
+    expect(audio.bgmStepCount).toBe(6);
+    expect(audio.bgmState).toMatchObject({
+      key: { name: 'F', fifths: -1 },
+      bpm: 72,
+      style: 'explore',
+    });
+
+    audio.startBgm({ key: keyByName('F'), bpm: 94, style: 'battle' });
+    expect(audio.bgmStepCount).toBe(0);
+    audio.stopBgm();
+
+    const base = PRESETS[PRESETS.length - 1].settings;
+    const settings = { ...base, accidentalChance: 0, keys: ['C', 'F', 'B♭', 'E'] };
+    const eMajor = keyByName('E');
+    const prompts = pickPromptNotes(settings, 4, createRng(42), { key: eMajor });
+    const expectedAlters: Record<number, number> = {
+      0: 1, // C#
+      1: 1, // D#
+      2: 0, // E
+      3: 1, // F#
+      4: 1, // G#
+      5: 0, // A
+      6: 0, // B
+    };
+    expect(prompts).toHaveLength(4);
+    for (const prompt of prompts) {
+      expect(prompt.pitch.alter).toBe(expectedAlters[prompt.pitch.step]);
+    }
+  });
 });
 

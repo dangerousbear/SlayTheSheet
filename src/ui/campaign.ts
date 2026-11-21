@@ -1,6 +1,7 @@
 import type { GameSpec } from '../game/modes';
 import { ALL_STAGES, type Stage, WORLDS, isStageUnlocked } from '../game/stages';
 import { cloneSettings } from '../music/difficulty';
+import { keyByName } from '../music/theory';
 import type { App } from './app';
 import { $, $$, esc, starsHtml } from './html';
 
@@ -23,6 +24,15 @@ export function stageSpec(stage: Stage): GameSpec {
 export function renderCampaign(app: App): void {
   const stars = app.profile.stageStars;
   const nextId = ALL_STAGES.find((s) => isStageUnlocked(s.id, stars) && !stars[s.id])?.id;
+  const activeStage =
+    ALL_STAGES.find((s) => s.id === nextId) ??
+    [...ALL_STAGES].reverse().find((s) => isStageUnlocked(s.id, stars)) ??
+    ALL_STAGES[0];
+  app.audio.startBgm({
+    key: keyByName(activeStage.settings.keys[0] ?? 'C'),
+    bpm: 70,
+    style: 'explore',
+  });
   const total = ALL_STAGES.length * 3;
   const earned = ALL_STAGES.reduce((sum, s) => sum + (stars[s.id] ?? 0), 0);
 
@@ -64,6 +74,16 @@ export function renderCampaign(app: App): void {
 
   $(app.screen, '[data-back]').addEventListener('click', () => app.show('home'));
   for (const button of $$(app.screen, '[data-stage]')) {
+    button.addEventListener('pointerenter', () => {
+      const stage = ALL_STAGES.find((s) => s.id === button.dataset.stage);
+      if (stage && !button.hasAttribute('disabled')) {
+        app.audio.startBgm({
+          key: keyByName(stage.settings.keys[0] ?? 'C'),
+          bpm: 70,
+          style: 'explore',
+        });
+      }
+    });
     button.addEventListener('click', () => {
       const stage = ALL_STAGES.find((s) => s.id === button.dataset.stage);
       if (stage) app.startGame(stageSpec(stage));

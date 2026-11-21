@@ -1,7 +1,7 @@
 import type { HitJudgment } from '../game/session';
 import { type KeySignature, pitchInKey, pitchToMidi } from '../music/theory';
 
-export type BgmStyle = 'practice' | 'battle' | 'boss';
+export type BgmStyle = 'explore' | 'practice' | 'battle' | 'boss';
 
 export interface BgmOptions {
   key: KeySignature;
@@ -16,11 +16,13 @@ interface Voice {
 }
 
 const PROGRESSIONS: Record<BgmStyle, readonly number[]> = {
+  explore: [0, 2, 5, 3], // I - iii - vi - IV
   practice: [0, 4, 5, 3], // I - V - vi - IV
   battle: [5, 3, 0, 4], // vi - IV - I - V
   boss: [5, 3, 1, 4], // vi - IV - ii - V
 };
 
+const EXPLORE_ARP = [0, 4, 7, 4];
 const PRACTICE_ARP = [0, 2, 4, 2];
 const BATTLE_ARP = [0, 2, 4, 7, 4, 2, 4, 5];
 
@@ -62,6 +64,10 @@ export class AudioEngine {
     return this.bgmOptions ? { ...this.bgmOptions, paused: this.bgmPaused } : null;
   }
 
+  get bgmStepCount(): number {
+    return this.bgmStep;
+  }
+
   /** Must be called from a user gesture (click / key press) to satisfy autoplay rules. */
   unlock(): void {
     const ctx = this.context();
@@ -69,6 +75,7 @@ export class AudioEngine {
     if (ctx.state === 'suspended') {
       void ctx.resume().then(() => {
         if (this.bgmOptions && !this.bgmPaused) {
+          this.syncBgmBus();
           this.bgmNextTime = ctx.currentTime + 0.04;
           this.scheduleBgmWindow();
         }
@@ -92,13 +99,25 @@ export class AudioEngine {
   }
 
   startBgm(opts: BgmOptions): void {
-    this.bgmOptions = {
+    const nextStyle: BgmStyle = opts.style ?? 'practice';
+    const next: Required<BgmOptions> = {
       key: opts.key,
       bpm: Math.max(40, Math.min(180, opts.bpm)),
-      style: opts.style ?? 'practice',
+      style: nextStyle,
       intense: opts.intense ?? false,
     };
+    const sameActiveStyle = Boolean(
+      this.bgmOptions &&
+        !this.bgmPaused &&
+        this.bgmOptions.style === nextStyle &&
+        (this.bgmTimer !== null || typeof AudioContext === 'undefined'),
+    );
+    this.bgmOptions = next;
     this.bgmPaused = false;
+    if (sameActiveStyle) {
+      this.syncBgmBus();
+      return;
+    }
     this.bgmStep = 0;
     this.syncBgmBus();
     this.ensureBgmLoop();
@@ -154,6 +173,7 @@ export class AudioEngine {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
+    this.syncBgmBus();
     this.scheduleBgmWindow();
     if (typeof window !== 'undefined') {
       this.bgmTimer = window.setInterval(() => this.scheduleBgmWindow(), 100);
@@ -185,36 +205,46 @@ export class AudioEngine {
 
     // 1. Warm sustained pad chord at start of every bar
     if (stepInBar === 0) {
-      const padLevel = intense ? 0.036 : 0.028;
+      const padLevel = style === 'explore' ? 0.022 : intense ? 0.036 : 0.028;
+      const padCutoff = style === 'explore' ? 460 : 560;
       const padDur = stepDur * 7.6;
       for (const iv of [0, 2, 4]) {
         const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 67);
-        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', 560, 0.16);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', padCutoff, 0.16);
       }
     }
 
     // 2. Soft bass root/fifth pulse
     const bassBeat =
       stepInBar === 0 ||
-      stepInBar === 4 ||
-      (style !== 'practice' && stepInBar === 6) ||
+      (style !== 'explore' && stepInBar === 4) ||
+      (style !== 'practice' && style !== 'explore' && stepInBar === 6) ||
       (style === 'boss' && intense && stepInBar === 2);
     if (bassBeat) {
       const degree = stepInBar === 4 ? chordDeg + 4 : chordDeg;
       const bassMidi = fitRegister(degreeMidi(key, 2, degree), 36, 51);
-      const bassDur = Math.max(0.14, stepDur * 1.45);
-      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, intense ? 0.13 : 0.1, 'sine', 340, 0.015);
+      const bassDur = Math.max(0.14, stepDur * (style === 'explore' ? 2.4 : 1.45));
+      const bassLevel = style === 'explore' ? 0.08 : intense ? 0.13 : 0.1;
+      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, 'sine', 340, 0.015);
     }
 
     // 3. Key-locked diatonic arpeggio pluck
-    const playArp = style !== 'practice' || stepInBar % 2 === 0 || (intense && stepInBar === 5);
+    const playArp =
+      style === 'explore'
+        ? stepInBar % 2 === 0
+        : style !== 'practice' || stepInBar % 2 === 0 || (intense && stepInBar === 5);
     if (playArp) {
-      const pattern = style === 'practice' ? PRACTICE_ARP : BATTLE_ARP;
-      const arpSlot = style === 'practice' ? Math.floor(stepInBar / 2) % pattern.length : stepInBar;
+      const pattern =
+        style === 'explore' ? EXPLORE_ARP : style === 'practice' ? PRACTICE_ARP : BATTLE_ARP;
+      const arpSlot =
+        style === 'explore' || style === 'practice'
+          ? Math.floor(stepInBar / 2) % pattern.length
+          : stepInBar;
       const arpDeg = chordDeg + pattern[arpSlot];
       const arpMidi = fitRegister(degreeMidi(key, 4, arpDeg), 55, 76);
-      const arpLevel = style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
-      const cutoff = intense ? 1150 : 820;
+      const arpLevel =
+        style === 'explore' ? 0.036 : style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
+      const cutoff = style === 'explore' ? 720 : intense ? 1150 : 820;
       this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.2, arpLevel, 'triangle', cutoff, 0.01);
     }
 

@@ -64,7 +64,7 @@ import type { SessionSummary } from '../game/summary';
 import { type DifficultySettings, PRESETS, cloneSettings, presetById } from '../music/difficulty';
 import { type NoteChoice, NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
-import { midiLabel } from '../music/theory';
+import { type KeySignature, keyByName, midiLabel } from '../music/theory';
 import { hydrateMiniStaves } from '../render/miniStaff';
 import { drawHero, drawMonster } from '../render/monsterArt';
 import type { App } from './app';
@@ -141,16 +141,27 @@ function mountNoteChoices(
   root: ParentNode,
   difficulty: DifficultySettings,
   entries: PromptEntry[],
-  opts: { onPedal?: () => void; graceMs?: number; defaultHint?: string } = {},
+  opts: {
+    onPedal?: () => void;
+    graceMs?: number;
+    defaultHint?: string;
+    key?: KeySignature;
+    seed?: number;
+  } = {},
 ): void {
   if (entries.length === 0) {
     setDungeonCleanup(app, () => {});
     return;
   }
 
-  const prompts = pickPromptNotes(difficulty, entries.length, createRng(randomSeed()), {
+  const rng = createRng(opts.seed ?? randomSeed());
+  const key = opts.key ?? keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
+  app.audio.startBgm({ key, bpm: 70, style: 'explore' });
+
+  const prompts = pickPromptNotes(difficulty, entries.length, rng, {
     acceptAnyOctave: app.profile.settings.acceptAnyOctave,
     weakness: (midi) => noteWeakness(app.profile.noteStats, midi),
+    key,
   });
   const promptMap = new Map<string, NotePrompt>();
   const choices: NoteChoice[] = entries.map((entry, idx) => {
@@ -209,6 +220,11 @@ export function renderDungeon(app: App, summary?: RunSummary): void {
 }
 
 function renderSummary(app: App, summary: RunSummary): void {
+  app.audio.startBgm({
+    key: keyByName(presetById(summary.presetId).settings.keys[0] ?? 'C'),
+    bpm: 66,
+    style: 'explore',
+  });
   const heading =
     summary.outcome === 'victory'
       ? '🏆 Victory!'
@@ -543,6 +559,11 @@ function renderCamp(app: App): void {
   }
 
   const selectedPreset = presetById(meta.presetId);
+  app.audio.startBgm({
+    key: keyByName(selectedPreset.settings.keys[0] ?? 'C'),
+    bpm: 70,
+    style: 'explore',
+  });
   const activeClass = heroClassById(meta.selectedClassId);
   const startHp = activeClass.baseHp + 10 * (meta.upgrades.vitality ?? 0) + resonance.hpBonus;
   const totalRanks = totalUpgradeRanks(meta);
@@ -777,13 +798,18 @@ function renderCamp(app: App): void {
 }
 
 function nodeDetail(run: RunState, node: MapNode): { title: string; detail: string } {
-  if ((node.type === 'fight' || node.type === 'elite' || node.type === 'boss') && node.monsterId) {
-    const def = monsterById(node.monsterId);
-    const prefix = node.type === 'boss' ? 'Act Boss' : node.type === 'elite' ? 'Elite Monster' : 'Battle';
+  if (node.type === 'fight' || node.type === 'elite' || node.type === 'boss') {
     const music = describeFightMusic(fightDifficulty(run, node));
+    const title = node.type === 'boss' ? 'Act Boss' : node.type === 'elite' ? 'Elite Battle' : 'Battle';
+    const sub =
+      node.type === 'boss'
+        ? 'Boss Chest reward'
+        : node.type === 'elite'
+          ? 'Powerful elite · Relic reward'
+          : 'Mystery enemy';
     return {
-      title: def.name,
-      detail: `${prefix} · ${def.hp} HP · 🎼 Lv ${music.rating} (${music.summary})`,
+      title,
+      detail: `${sub} · 🎼 Lv ${music.rating} (${music.summary})`,
     };
   }
   if (node.type === 'event') return { title: 'Mystery Room', detail: 'Random encounter' };
@@ -843,8 +869,11 @@ function renderActiveRun(app: App, run: RunState): void {
       </section>
 
       <aside class="dungeon-side">
+        ${(() => {
+          const bossKnown = (app.profile.dungeon.defeatedMonsters[boss.id] ?? 0) > 0;
+          return `
         <section class="card biome-boss-card" data-biome="${biome.id}">
-          <canvas class="boss-preview-canvas" width="68" height="68" data-boss-preview="${boss.id}"></canvas>
+          <canvas class="boss-preview-canvas${bossKnown ? '' : ' mystery'}" width="68" height="68" data-boss-preview="${boss.id}"></canvas>
           <div class="biome-boss-info">
             <div class="biome-aura-line">
               <span>${biome.aura.icon} <b>${esc(biome.aura.name)}:</b></span>
@@ -852,12 +881,19 @@ function renderActiveRun(app: App, run: RunState): void {
             </div>
             <div class="boss-target-row">
               <span class="boss-kicker">${boss.bossIcon ?? '🐉'} Act ${run.floor + 1} Boss:</span>
-              <b>${esc(boss.name)}</b>
-              <span class="pill" style="font-size:10px;padding:1px 7px">❤️ ${boss.hp}</span>
+              <b>${bossKnown ? esc(boss.name) : '??? (Unseen Act Boss)'}</b>
+              ${bossKnown ? `<span class="pill" style="font-size:10px;padding:1px 7px">❤️ ${boss.hp}</span>` : ''}
             </div>
-            ${boss.archetype ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(boss.archetype)}</div>` : ''}
+            ${
+              bossKnown
+                ? boss.archetype
+                  ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(boss.archetype)}</div>`
+                  : ''
+                : '<div class="muted" style="font-size:11px;margin-top:2px">Defeat this Act Boss to reveal its identity.</div>'
+            }
           </div>
-        </section>
+        </section>`;
+        })()}
 
         <section class="card midi-choice-panel">
           <div class="midi-panel-head">
@@ -1073,6 +1109,7 @@ function renderActiveRun(app: App, run: RunState): void {
     const mapDifficulty = availNodes.length > 0 ? fightDifficulty(run, availNodes[0]) : run.difficulty;
     mountNoteChoices(app, app.screen, mapDifficulty, entries, {
       defaultHint: 'Hover a path to preview where it leads.',
+      seed: run.seed + run.floor * 131 + (run.visitedPath?.length ?? 0) * 17,
     });
   }
 }
@@ -1135,14 +1172,14 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
         .join(' ');
       const r = node.type === 'boss' ? 24 : 17;
       const icon = node.type === 'boss' ? (boss.bossIcon ?? NODE_ICON.boss) : NODE_ICON[node.type];
-      const tip = node.monsterId
-        ? `${NODE_LABEL[node.type]}: ${monsterById(node.monsterId).name}`
-        : NODE_LABEL[node.type];
+      const tip =
+        node.cleared && node.monsterId
+          ? `${NODE_LABEL[node.type]}: ${monsterById(node.monsterId).name}`
+          : NODE_LABEL[node.type];
       nodes.push(`
         <g class="${cls}" data-node="${node.id}" data-type="${node.type}" transform="translate(${cx},${cy})">
           <title>${esc(tip)}</title>
           ${isAvail ? `<circle class="pulse-ring" r="${r + 6}" />` : ''}
-          ${node.type === 'boss' ? `<text class="map-boss-name" y="${-r - 10}" text-anchor="middle">${esc(boss.name)}</text>` : ''}
           <circle class="node-bg" r="${r}" />
           <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 15}">${icon}</text>
           ${node.cleared ? `<text class="node-check" x="${r * 0.68}" y="${-r * 0.68}" text-anchor="middle" dominant-baseline="central">✓</text>` : ''}

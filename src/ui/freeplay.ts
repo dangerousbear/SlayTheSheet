@@ -8,7 +8,7 @@ import {
   difficultyRating,
   presetById,
 } from '../music/difficulty';
-import { KEY_SIGNATURES, pitchFromDiatonic, pitchLabel } from '../music/theory';
+import { KEY_SIGNATURES, keyByName, pitchFromDiatonic, pitchLabel } from '../music/theory';
 import type { App } from './app';
 import { $, $$, esc, formatTime } from './html';
 
@@ -207,6 +207,11 @@ export function renderFreePlay(app: App): void {
     }
     $(app.screen, '[data-best]').innerHTML = text;
     app.profile.freePlay = { modeId, presetId, custom: hasCustom ? cloneSettings(custom) : null };
+    app.audio.startBgm({
+      key: keyByName(current().keys[0] ?? 'C'),
+      bpm: 70,
+      style: 'explore',
+    });
   };
 
   const refresh = () => {

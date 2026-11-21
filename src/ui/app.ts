@@ -259,6 +259,7 @@ export class App {
       <button class="brand" data-home>🎹 <span>Sight<b>Reader</b></span></button>
       <div class="topbar-right">
         <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Active range: ${esc(kb.label)} · Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
+        <button class="pill" data-header-bgm title="${this.profile.settings.bgm ? 'Background music on — click to mute' : 'Background music muted — click to turn on'}" aria-pressed="${this.profile.settings.bgm}">${this.profile.settings.bgm ? '🎵 Music' : '🔇 Muted'}</button>
         <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
         <div class="level-badge" title="${level.into} / ${level.needed} XP">
           <span class="lvl">${level.level}</span>
@@ -270,6 +271,11 @@ export class App {
       void this.midi.retry().then((ok) => {
         if (!ok) this.toast('🎹', 'No MIDI keyboard found', 'Plug in a USB/Bluetooth keyboard and click again.');
       });
+    });
+    $(this.header, '[data-header-bgm]').addEventListener('click', () => {
+      this.profile.settings.bgm = !this.profile.settings.bgm;
+      this.applyAudioSettings();
+      this.save();
     });
   }
 }
