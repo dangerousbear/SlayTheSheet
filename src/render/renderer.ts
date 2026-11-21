@@ -3,6 +3,7 @@ import { BEATS_PER_BAR, type StaffNote } from '../music/generator';
 import {
   type Alter,
   type Clef,
+  describeKeySignature,
   diatonicIndex,
   isBlackKey,
   keySignaturePositions,
@@ -897,11 +898,31 @@ export class GameRenderer {
     ctx.lineTo(L.paper.x + 0.8 * s, this.systemBottom);
     ctx.stroke();
 
-    ctx.fillStyle = COLOR.ink;
+    const key = this.session.source.key;
+    const keyInfo = describeKeySignature(key);
+    const introGlow = this.clock < 3800 ? Math.max(0, 1 - this.clock / 3800) : 0;
+    const keyCount = Math.abs(key.fifths);
+
     for (const staff of L.staves) {
+      if (keyCount > 0 && introGlow > 0) {
+        ctx.save();
+        const boxX = L.keySigX - 0.35 * s;
+        const boxY = staff.top - 0.85 * s;
+        const boxW = keyCount * 1.05 * s + 0.45 * s;
+        const boxH = staff.bottom - staff.top + 1.7 * s;
+        ctx.fillStyle = `rgba(245, 158, 11, ${0.24 * introGlow})`;
+        ctx.strokeStyle = `rgba(217, 119, 6, ${0.72 * introGlow})`;
+        ctx.lineWidth = Math.max(1.2, s * 0.12);
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 0.45 * s);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = COLOR.ink;
       if (staff.clef === 'treble') drawGlyph(ctx, GLYPH.treble, L.clefX, staff.bottom + 1.63 * s, 7.02 * s);
       else drawGlyph(ctx, GLYPH.bass, L.clefX, staff.bottom - 0.46 * s, 3.58 * s);
-      keySignaturePositions(this.session.source.key, staff.clef).forEach(({ position, alter }, i) => {
+      keySignaturePositions(key, staff.clef).forEach(({ position, alter }, i) => {
         const y = this.yOf(staff.clef, position);
         const right = L.keySigX + i * 1.05 * s + (alter === 1 ? 0.95 : 0.85) * s;
         this.drawAccidental(alter, right, y);
@@ -913,6 +934,32 @@ export class GameRenderer {
       ctx.fillText('4', cx, staff.top + s * 1.05);
       ctx.fillText('4', cx, staff.top + s * 3.05);
     }
+
+    ctx.save();
+    const badgeFontSize = Math.max(10, Math.round(s * 0.88));
+    ctx.font = `700 ${badgeFontSize}px system-ui, sans-serif`;
+    const accLabel = keyInfo.accidentals.length ? keyInfo.accidentals.join(' ') : 'Natural';
+    const badgeText = `🎼 ${keyInfo.title} · ${accLabel}`;
+    const padX = Math.max(8, s * 0.7);
+    const pillW = ctx.measureText(badgeText).width + padX * 2;
+    const pillH = Math.max(18, s * 1.75);
+    const pillX = L.paper.x + 0.8 * s;
+    const pillY = Math.max(L.paper.y + 0.55 * s, this.systemTop - 2.35 * s);
+    ctx.fillStyle = introGlow > 0 ? 'rgba(254, 243, 199, 0.96)' : 'rgba(238, 242, 255, 0.92)';
+    ctx.strokeStyle =
+      introGlow > 0
+        ? `rgba(217, 119, 6, ${0.45 + 0.5 * introGlow})`
+        : 'rgba(79, 70, 229, 0.35)';
+    ctx.lineWidth = introGlow > 0 ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = introGlow > 0 ? '#78350f' : '#1e1b4b';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeText, pillX + padX, pillY + pillH / 2 + 0.5);
+    ctx.restore();
   }
 
   private drawEffects(): void {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  describeKeySignature,
   diatonicIndex,
   keyAlter,
   keyByName,
@@ -57,5 +58,33 @@ describe('theory', () => {
     expect(pitchLabel(spellMidi(61))).toBe('C♯4');
     expect(pitchLabel(spellMidi(61, true))).toBe('D♭4');
     expect(pitchLabel(spellMidi(48))).toBe('C3');
+  });
+
+  it('describes key signatures clearly for battle callouts and headers', () => {
+    expect(describeKeySignature(keyByName('C'))).toEqual({
+      name: 'C',
+      title: 'Key of C Major',
+      accidentals: [],
+      shortLabel: 'all natural',
+      summary: 'No sharps or flats',
+    });
+    expect(describeKeySignature(keyByName('G'))).toMatchObject({
+      title: 'Key of G Major',
+      accidentals: ['F♯'],
+      shortLabel: 'F♯',
+      summary: '1 sharp: F♯',
+    });
+    expect(describeKeySignature(keyByName('D'))).toMatchObject({
+      title: 'Key of D Major',
+      accidentals: ['F♯', 'C♯'],
+      shortLabel: 'F♯ C♯',
+      summary: '2 sharps: F♯ · C♯',
+    });
+    expect(describeKeySignature(keyByName('B♭'))).toMatchObject({
+      title: 'Key of B♭ Major',
+      accidentals: ['B♭', 'E♭'],
+      shortLabel: 'B♭ E♭',
+      summary: '2 flats: B♭ · E♭',
+    });
   });
 });

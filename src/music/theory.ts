@@ -110,6 +110,46 @@ export function keysUpTo(maxAccidentals: number): string[] {
   return KEY_SIGNATURES.filter((k) => Math.abs(k.fifths) <= maxAccidentals).map((k) => k.name);
 }
 
+export interface KeySignatureDescription {
+  readonly name: string;
+  readonly title: string;
+  readonly accidentals: readonly string[];
+  readonly shortLabel: string;
+  readonly summary: string;
+}
+
+export function describeKeySignature(key: KeySignature): KeySignatureDescription {
+  const title = `Key of ${key.name} Major`;
+  if (key.fifths > 0) {
+    const accidentals = SHARP_ORDER.slice(0, key.fifths).map((step) => `${STEP_LETTERS[step]}♯`);
+    return {
+      name: key.name,
+      title,
+      accidentals,
+      shortLabel: accidentals.join(' '),
+      summary: `${key.fifths} sharp${key.fifths === 1 ? '' : 's'}: ${accidentals.join(' · ')}`,
+    };
+  }
+  if (key.fifths < 0) {
+    const count = -key.fifths;
+    const accidentals = FLAT_ORDER.slice(0, count).map((step) => `${STEP_LETTERS[step]}♭`);
+    return {
+      name: key.name,
+      title,
+      accidentals,
+      shortLabel: accidentals.join(' '),
+      summary: `${count} flat${count === 1 ? '' : 's'}: ${accidentals.join(' · ')}`,
+    };
+  }
+  return {
+    name: key.name,
+    title,
+    accidentals: [],
+    shortLabel: 'all natural',
+    summary: 'No sharps or flats',
+  };
+}
+
 const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]; // F C G D A E B
 const FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3]; // B E A D G C F
 

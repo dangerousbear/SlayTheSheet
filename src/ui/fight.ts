@@ -27,7 +27,7 @@ import { KEYBOARD_HELP } from '../input/keyboard';
 import { MusicGenerator } from '../music/generator';
 import { NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
-import { midiLabel } from '../music/theory';
+import { describeKeySignature, midiLabel } from '../music/theory';
 import { BattleRenderer } from '../render/battle';
 import { hydrateMiniStaves } from '../render/miniStaff';
 import { GameRenderer, type RenderOptions, pianoRangeFor } from '../render/renderer';
@@ -52,6 +52,8 @@ export class FightController {
     potion: HTMLButtonElement;
     flow: HTMLElement;
     flowBar: HTMLElement;
+    countdown: HTMLElement;
+    countdownDigit: HTMLElement;
     pause: HTMLElement;
   };
   private readonly unsubscribers: (() => void)[] = [];
@@ -59,7 +61,8 @@ export class FightController {
   private lastFrame = 0;
   private endTimer = 0;
   private paused = false;
-  private introMs = 2200;
+  private introMs = 3000;
+  private lastCountdownShown = -1;
   private lastMultiplier = 1;
   private finishing = false;
   private destroyed = false;
@@ -97,6 +100,7 @@ export class FightController {
     const settings = app.profile.settings;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
+    const keyInfo = describeKeySignature(generator.key);
     const musicInfo = describeFightMusic(this.spec.difficulty);
     this.session = new GameSession(sessionConfigFor(this.spec, settings), generator);
 
@@ -109,15 +113,29 @@ export class FightController {
           <div class="hud-left">
             <div class="fight-room">Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
-            <span class="biome-aura-chip fight-music-chip" title="${esc(musicInfo.summary)}">🎼 ${esc(generator.key.name)} · Lv ${musicInfo.rating}</span>
+            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title)} (${esc(keyInfo.shortLabel)}) · Lv ${musicInfo.rating}</span>
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
           </div>
           <div class="hud-right">
             <button class="btn potion-btn" data-potion title="Drink Healing Potion (+${POTION_HEAL} HP)">🧪 ×${run.hero.potions}</button>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Fury</span><div class="bar"><i></i></div></div>
-            <button class="icon-btn" data-bgm-toggle title="Background music in Key of ${esc(generator.key.name)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
+            <button class="icon-btn" data-bgm-toggle title="Background music in ${esc(keyInfo.title)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
           </div>
+        </div>
+        <div class="overlay countdown battle-countdown" data-battle-countdown>
+          <div class="countdown-key-card">
+            <div class="countdown-key-kicker">🎼 Key Signature · Lv ${musicInfo.rating}</div>
+            <div class="countdown-key-title">${esc(keyInfo.title)}</div>
+            <div class="countdown-key-notes">
+              ${
+                keyInfo.accidentals.length > 0
+                  ? keyInfo.accidentals.map((acc) => `<span class="key-acc-pill">${esc(acc)}</span>`).join('')
+                  : '<span class="key-acc-pill natural">No Sharps or Flats (All Natural)</span>'
+              }
+            </div>
+          </div>
+          <div class="countdown-digit" data-countdown-digit><span>3</span></div>
         </div>
         <div class="overlay hidden" data-pause-menu>
           <div class="panel">
@@ -144,6 +162,8 @@ export class FightController {
       potion: $(root, '[data-potion]') as HTMLButtonElement,
       flow: $(root, '.meter.flow'),
       flowBar: $(root, '.meter.flow i'),
+      countdown: $(root, '[data-battle-countdown]'),
+      countdownDigit: $(root, '[data-countdown-digit]'),
       pause: $(root, '[data-pause-menu]'),
     };
 
@@ -233,6 +253,7 @@ export class FightController {
     window.addEventListener('resize', this.onResize);
 
     this.updateHud();
+    this.showCountdown();
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -326,6 +347,7 @@ export class FightController {
     if (!this.paused) {
       if (this.introMs > 0) {
         this.introMs = Math.max(0, this.introMs - dt);
+        this.showCountdown();
       } else if (this.combat.outcome === null) {
         this.session.update(dt);
         this.combat.update(dt);
@@ -337,6 +359,21 @@ export class FightController {
     this.updateHud();
     this.raf = requestAnimationFrame(this.frame);
   };
+
+  private showCountdown(): void {
+    const value = this.introMs > 0 ? Math.ceil(this.introMs / 1000) : 0;
+    if (value === this.lastCountdownShown) return;
+    this.lastCountdownShown = value;
+    if (value > 0) {
+      this.el.countdown.classList.remove('hidden');
+      this.el.countdownDigit.innerHTML = `<span>${value}</span>`;
+      this.app.audio.click(false);
+    } else {
+      this.el.countdownDigit.innerHTML = '<span class="fight-go">⚔️ FIGHT!</span>';
+      this.app.audio.click(true);
+      setTimeout(() => this.el.countdown.classList.add('hidden'), 450);
+    }
+  }
 
   private onSessionEvent(event: SessionEvent): void {
     const audio = this.app.audio;

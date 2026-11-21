@@ -8,7 +8,7 @@ import { KEYBOARD_HELP } from '../input/keyboard';
 import { MusicGenerator } from '../music/generator';
 import { NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
-import { midiLabel } from '../music/theory';
+import { describeKeySignature, midiLabel } from '../music/theory';
 import { hydrateMiniStaves } from '../render/miniStaff';
 import { GameRenderer, pianoRangeFor } from '../render/renderer';
 import type { App, ScreenName } from './app';
@@ -31,6 +31,7 @@ export class GameController {
     flow: HTMLElement;
     flowBar: HTMLElement;
     countdown: HTMLElement;
+    countdownDigit: HTMLElement;
     pause: HTMLElement;
   };
   private readonly unsubscribers: (() => void)[] = [];
@@ -55,6 +56,7 @@ export class GameController {
     // Seeded (daily) music must be identical for everyone, so it ignores personal weak spots.
     const weakness = spec.seed === null ? (midi: number) => noteWeakness(profile.noteStats, midi) : () => 0;
     const generator = new MusicGenerator(spec.difficulty, createRng(spec.seed ?? randomSeed()), weakness);
+    const keyInfo = describeKeySignature(generator.key);
 
     root.innerHTML = `
       <div class="game">
@@ -65,18 +67,31 @@ export class GameController {
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
           </div>
           <div class="hud-center">
-            <div class="hud-title">${esc(spec.title)} · 🎼 Key of ${esc(generator.key.name)}</div>
+            <div class="hud-title">${esc(spec.title)} · 🎼 ${esc(keyInfo.title)} (${esc(keyInfo.shortLabel)})</div>
             <div class="progress"><i></i></div>
             <div class="hud-sub"></div>
           </div>
           <div class="hud-right">
             <div class="meter health${spec.useHealth ? '' : ' hidden'}"><span>Harmony</span><div class="bar"><i></i></div></div>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Flow</span><div class="bar"><i></i></div></div>
-            <button class="icon-btn" data-bgm-toggle title="Background music in Key of ${esc(generator.key.name)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
+            <button class="icon-btn" data-bgm-toggle title="Background music in ${esc(keyInfo.title)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
           </div>
         </div>
-        <div class="overlay countdown hidden"></div>
+        <div class="overlay countdown hidden">
+          <div class="countdown-key-card">
+            <div class="countdown-key-kicker">🎼 Key Signature</div>
+            <div class="countdown-key-title">${esc(keyInfo.title)}</div>
+            <div class="countdown-key-notes">
+              ${
+                keyInfo.accidentals.length > 0
+                  ? keyInfo.accidentals.map((acc) => `<span class="key-acc-pill">${esc(acc)}</span>`).join('')
+                  : '<span class="key-acc-pill natural">No Sharps or Flats (All Natural)</span>'
+              }
+            </div>
+          </div>
+          <div class="countdown-digit" data-countdown-digit></div>
+        </div>
         <div class="overlay hidden" data-pause-menu>
           <div class="panel">
             <h2>Paused</h2>
@@ -110,6 +125,7 @@ export class GameController {
       flow: $(root, '.meter.flow'),
       flowBar: $(root, '.meter.flow i'),
       countdown: $(root, '.countdown'),
+      countdownDigit: $(root, '[data-countdown-digit]'),
       pause: $(root, '[data-pause-menu]'),
     };
     if (spec.bars === null) $(root, '.progress').classList.add('hidden');
@@ -260,10 +276,10 @@ export class GameController {
     const el = this.el.countdown;
     if (value > 0) {
       el.classList.remove('hidden');
-      el.innerHTML = `<span>${value}</span>`;
+      this.el.countdownDigit.innerHTML = `<span>${value}</span>`;
       this.app.audio.click(false);
     } else {
-      el.innerHTML = '<span>GO!</span>';
+      this.el.countdownDigit.innerHTML = '<span>GO!</span>';
       this.app.audio.click(true);
       setTimeout(() => el.classList.add('hidden'), 450);
     }
