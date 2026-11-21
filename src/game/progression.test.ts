@@ -172,6 +172,9 @@ describe('profile storage', () => {
     expect(loaded.settings.volume).toBe(0.2);
     expect(loaded.settings.noteNames).toBe('mistakes');
     expect(loaded.totals.notesHit).toBe(0);
+    expect(loaded.dungeon.crystals).toBe(0);
+    expect(loaded.dungeon.upgrades.vitality).toBe(0);
+    expect(loaded.dungeon.activeRun).toBeNull();
     store.set('sightreader.profile.v1', '{not json');
     expect(loadProfile(storage).xp).toBe(0);
   });

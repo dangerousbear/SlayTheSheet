@@ -68,7 +68,7 @@ export function freeModeById(id: string): FreeMode {
   return FREE_MODES.find((m) => m.id === id) ?? FREE_MODES[0];
 }
 
-export type GameKind = 'campaign' | 'free' | 'daily';
+export type GameKind = 'campaign' | 'free' | 'daily' | 'dungeon';
 
 /** Everything needed to start (or restart) a game. */
 export interface GameSpec {

@@ -1,0 +1,370 @@
+import { Combat, type CombatEvent } from '../dungeon/combat';
+import { FLOORS, instantiate, monsterById } from '../dungeon/monsters';
+import {
+  POTION_HEAL,
+  completeFight,
+  damageMultFor,
+  endRun,
+  fightDifficulty,
+  nodeById,
+  timerScaleFor,
+  usePotion,
+} from '../dungeon/run';
+import { dateKey } from '../game/daily';
+import { noteWeakness, recordNoteResult } from '../game/mastery';
+import { type GameSpec, sessionConfigFor } from '../game/modes';
+import { applySession } from '../game/rewards';
+import { FLOW_DURATION_MS, FLOW_MAX, GameSession, type SessionEvent } from '../game/session';
+import { summarizeSession } from '../game/summary';
+import { KEYBOARD_HELP } from '../input/keyboard';
+import { MusicGenerator } from '../music/generator';
+import { createRng, randomSeed } from '../music/rng';
+import { BattleRenderer } from '../render/battle';
+import { GameRenderer, type RenderOptions, pianoRangeFor } from '../render/renderer';
+import type { App } from './app';
+import { $, esc } from './html';
+
+function battleHeight(): number {
+  return Math.round(Math.min(340, Math.max(190, window.innerHeight * 0.36)));
+}
+
+export class FightController {
+  readonly session!: GameSession;
+  private readonly combat!: Combat;
+  private readonly spec!: GameSpec;
+  private readonly renderer!: GameRenderer;
+  private readonly battle!: BattleRenderer;
+  private readonly renderOpts!: RenderOptions;
+  private readonly el!: {
+    game: HTMLElement;
+    mult: HTMLElement;
+    combo: HTMLElement;
+    potion: HTMLButtonElement;
+    flow: HTMLElement;
+    flowBar: HTMLElement;
+    pause: HTMLElement;
+  };
+  private readonly unsubscribers: (() => void)[] = [];
+  private raf = 0;
+  private lastFrame = 0;
+  private endTimer = 0;
+  private paused = false;
+  private introMs = 2200;
+  private lastMultiplier = 1;
+  private finishing = false;
+  private destroyed = false;
+
+  constructor(
+    private readonly app: App,
+    private readonly nodeId: string,
+    root: HTMLElement,
+  ) {
+    const run = app.profile.dungeon.activeRun;
+    const node = run ? nodeById(run, nodeId) : undefined;
+    if (!run || !node || !node.monsterId) {
+      this.destroyed = true;
+      queueMicrotask(() => app.show('dungeon'));
+      return;
+    }
+
+    const def = monsterById(node.monsterId);
+    const floor = FLOORS[run.floor] ?? FLOORS[0];
+    this.spec = {
+      kind: 'dungeon',
+      title: `Floor ${run.floor + 1} · ${def.name}`,
+      subtitle: def.taunt,
+      difficulty: fightDifficulty(run, node),
+      mode: 'wait',
+      bars: null,
+      useHealth: false,
+      tempoRamp: false,
+      seed: null,
+      timed: false,
+    };
+
+    const bh = battleHeight();
+    root.innerHTML = `
+      <div class="game dungeon-fight" style="--battle-h:${bh}px">
+        <canvas class="score-canvas"></canvas>
+        <canvas class="battle"></canvas>
+        <div class="fight-hud">
+          <div class="hud-left">
+            <div class="fight-room">Floor ${run.floor + 1} · ${esc(floor.name)}</div>
+            <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
+          </div>
+          <div class="hud-right">
+            <button class="btn potion-btn" data-potion title="Drink Healing Potion (+${POTION_HEAL} HP)">🧪 ×${run.hero.potions}</button>
+            <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Fury</span><div class="bar"><i></i></div></div>
+            <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
+          </div>
+        </div>
+        <div class="overlay hidden" data-pause-menu>
+          <div class="panel">
+            <h2>Paused</h2>
+            <p class="muted">${esc(def.name)} — "${esc(def.taunt)}"</p>
+            <button class="btn primary" data-resume>▶ Resume</button>
+            <button class="btn" data-flee>🏃 Flee to map</button>
+            <p class="muted" style="font-size:12px;margin:6px 0 0">${esc(KEYBOARD_HELP)}</p>
+          </div>
+        </div>
+      </div>`;
+
+    this.el = {
+      game: $(root, '.game'),
+      mult: $(root, '.mult'),
+      combo: $(root, '.combo-count'),
+      potion: $(root, '[data-potion]') as HTMLButtonElement,
+      flow: $(root, '.meter.flow'),
+      flowBar: $(root, '.meter.flow i'),
+      pause: $(root, '[data-pause-menu]'),
+    };
+
+    const settings = app.profile.settings;
+    const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
+    const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
+    this.session = new GameSession(sessionConfigFor(this.spec, settings), generator);
+
+    const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon));
+    this.combat = new Combat(this.session, run.hero, monster, {
+      damageMult: damageMultFor(app.profile.dungeon),
+    });
+
+    this.renderOpts = {
+      noteNames: settings.noteNames,
+      keyHints: settings.keyHints,
+      showPiano: settings.showPiano,
+      zoom: settings.zoom,
+      pianoRange: pianoRangeFor(this.spec.difficulty),
+      hudHeight: bh + 8,
+    };
+
+    this.renderer = new GameRenderer($(root, '.score-canvas') as HTMLCanvasElement, this.session, app.hub, this.renderOpts);
+    this.battle = new BattleRenderer($(root, '.battle') as HTMLCanvasElement, this.combat, monster, floor.theme);
+    this.battle.intro(def.tier === 'boss' ? `BOSS: ${def.name}` : `A wild ${def.name} appears!`, def.taunt);
+
+    this.unsubscribers.push(
+      this.session.on((event) => this.onSessionEvent(event)),
+      this.combat.on((event) => this.onCombatEvent(event)),
+      app.hub.subscribe({
+        noteOn: (e) => {
+          if (!this.paused && this.introMs <= 0 && this.combat.outcome === null) {
+            this.session.noteOn(e.midi);
+          }
+        },
+        pedal: (down) => {
+          if (down && !this.paused && this.introMs <= 0 && this.combat.outcome === null) {
+            this.session.activateFlow();
+          }
+        },
+        action: () => this.togglePause(),
+      }),
+    );
+    app.setKeyboardActive(true);
+
+    this.el.potion.addEventListener('click', () => {
+      this.el.potion.blur();
+      if (this.paused || this.combat.outcome !== null) return;
+      if (usePotion(run.hero)) {
+        this.app.audio.heal();
+        this.battle.showHeal(POTION_HEAL);
+        this.updateHud();
+      }
+    });
+    $(root, '[data-pause]').addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      this.togglePause();
+    });
+    $(root, '[data-resume]').addEventListener('click', () => this.togglePause());
+    $(root, '[data-flee]').addEventListener('click', () => {
+      this.app.save();
+      this.app.show('dungeon');
+    });
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('resize', this.onResize);
+
+    this.updateHud();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.endTimer);
+    window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('resize', this.onResize);
+    for (const unsubscribe of this.unsubscribers) unsubscribe();
+    this.combat.destroy();
+    this.battle.destroy();
+    this.renderer.destroy();
+    this.app.gameEnded();
+  }
+
+  private readonly onBlur = (): void => {
+    if (!this.paused && this.combat.outcome === null) this.togglePause();
+  };
+
+  private readonly onResize = (): void => {
+    const bh = battleHeight();
+    this.el.game.style.setProperty('--battle-h', `${bh}px`);
+    this.renderOpts.hudHeight = bh + 8;
+    this.renderer.resize();
+  };
+
+  private togglePause(): void {
+    if (this.combat.outcome !== null) return;
+    this.paused = !this.paused;
+    this.el.pause.classList.toggle('hidden', !this.paused);
+    if (this.paused) this.app.hub.releaseAll();
+  }
+
+  private readonly frame = (now: number): void => {
+    if (this.destroyed) return;
+    const dt = this.lastFrame ? Math.min(100, now - this.lastFrame) : 16;
+    this.lastFrame = now;
+    if (!this.paused) {
+      if (this.introMs > 0) {
+        this.introMs = Math.max(0, this.introMs - dt);
+      } else if (this.combat.outcome === null) {
+        this.session.update(dt);
+        this.combat.update(dt);
+      }
+    }
+    const visualDt = this.paused ? 0 : dt;
+    this.renderer.frame(visualDt);
+    this.battle.frame(visualDt);
+    this.updateHud();
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private onSessionEvent(event: SessionEvent): void {
+    const audio = this.app.audio;
+    const stats = this.app.profile.noteStats;
+    switch (event.type) {
+      case 'hit':
+        audio.hit(event.judgment, this.session.combo);
+        for (const note of event.state.event.notes) {
+          recordNoteResult(stats, note.midi, !event.state.hadMistake, event.state.reactionMs);
+        }
+        break;
+      case 'miss':
+        audio.miss();
+        for (const note of event.state.event.notes) recordNoteResult(stats, note.midi, false, null);
+        break;
+      case 'wrong':
+        audio.wrong();
+        break;
+      case 'combo':
+        audio.milestone();
+        break;
+      case 'flowReady':
+        audio.flowReady();
+        break;
+      case 'flowStart':
+        audio.flowStart();
+        this.el.game.classList.add('flow-active');
+        this.battle.setFury(true);
+        break;
+      case 'flowEnd':
+        this.el.game.classList.remove('flow-active');
+        this.battle.setFury(false);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private onCombatEvent(event: CombatEvent): void {
+    const audio = this.app.audio;
+    switch (event.type) {
+      case 'heroStrike':
+        audio.swordHit(event.crit);
+        break;
+      case 'fury':
+        audio.fury();
+        break;
+      case 'monsterWindup':
+        audio.monsterWindup();
+        break;
+      case 'monsterAttack':
+        audio.monsterAttack();
+        break;
+      case 'heal':
+        audio.heal();
+        break;
+      case 'revive':
+        audio.levelUp();
+        break;
+      case 'end':
+        this.el.game.classList.remove('flow-active');
+        this.battle.setFury(false);
+        this.finishSoon(event.outcome);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private finishSoon(outcome: 'victory' | 'defeat'): void {
+    if (this.finishing) return;
+    this.finishing = true;
+    const run = this.app.profile.dungeon.activeRun;
+    if (!run) return;
+
+    if (outcome === 'victory') this.app.audio.monsterDie();
+    else this.app.audio.miss();
+
+    this.endTimer = window.setTimeout(() => {
+      if (this.destroyed) return;
+      const summary = summarizeSession(this.session, this.spec, false);
+      if (outcome === 'victory') {
+        const reward = completeFight(run, this.nodeId, createRng(randomSeed()), this.app.profile.dungeon, 0);
+        const report = applySession(this.app.profile, this.spec, summary, dateKey());
+        reward.xp = report.xpGained;
+        this.notifyProgress(report);
+        this.app.save();
+        this.app.show('dungeon');
+      } else {
+        const report = applySession(this.app.profile, this.spec, summary, dateKey());
+        this.notifyProgress(report);
+        const runSummary = endRun(this.app.profile.dungeon, run, 'defeat');
+        this.app.save();
+        this.app.showDungeonRunEnd(runSummary);
+      }
+    }, outcome === 'victory' ? 1300 : 1600);
+  }
+
+  private notifyProgress(report: ReturnType<typeof applySession>): void {
+    if (report.levelAfter.level > report.levelBefore.level) {
+      this.app.audio.levelUp();
+      this.app.toast('⬆️', `Level ${report.levelAfter.level}!`, report.levelAfter.title);
+    }
+    for (const a of report.newAchievements) {
+      this.app.toast(a.icon, `Achievement: ${a.name}`, a.description);
+    }
+  }
+
+  private updateHud(): void {
+    const s = this.session;
+    const multiplier = s.multiplier;
+    this.el.mult.textContent = `×${multiplier}`;
+    this.el.mult.dataset.level = multiplier >= 4 ? 'high' : 'normal';
+    if (multiplier > this.lastMultiplier) {
+      this.el.mult.classList.add('bump');
+      setTimeout(() => this.el.mult.classList.remove('bump'), 160);
+    }
+    this.lastMultiplier = multiplier;
+    this.el.combo.textContent = String(s.combo);
+
+    const hero = this.combat.hero;
+    this.el.potion.textContent = `🧪 ×${hero.potions}`;
+    this.el.potion.disabled = hero.potions <= 0 || hero.hp >= hero.maxHp || this.combat.outcome !== null;
+
+    const flowFraction = s.flowActive ? s.flowRemainingMs / FLOW_DURATION_MS : s.flow / FLOW_MAX;
+    this.el.flowBar.style.width = `${flowFraction * 100}%`;
+    this.el.flow.classList.toggle('ready', s.flowReady);
+    const flowLabel = s.flowActive ? 'FURY ×2!' : s.flowReady ? 'Fury ready — pedal!' : 'Fury';
+    const label = this.el.flow.firstElementChild as HTMLElement;
+    if (label.textContent !== flowLabel) label.textContent = flowLabel;
+  }
+}

@@ -20,6 +20,7 @@ export function renderHome(app: App): void {
   const dailyDone = Boolean(profile.dailyDone[daily.dateKey]);
   const dailyBest = profile.bests[`daily:${daily.dateKey}`];
   const firstTime = profile.totals.sessions === 0;
+  const activeRun = profile.dungeon.activeRun;
 
   app.screen.innerHTML = `
     <section class="hero">
@@ -48,7 +49,21 @@ export function renderHome(app: App): void {
       </div>
     </section>
 
+    <section class="dungeon-banner">
+      <div class="dungeon-banner-glow" aria-hidden="true"></div>
+      <div class="dungeon-banner-text">
+        <span class="tag dungeon-tag">Roguelike Mode</span>
+        <h2>🗡️ Dungeon of Discord</h2>
+        <p>Fight monsters by sight reading! Strike before they attack, land crits with chords &amp; hard notes, collect relics, and upgrade your camp.</p>
+      </div>
+      <button class="btn dungeon-btn big" data-action="dungeon-enter">
+        ${activeRun ? `⚔️ Continue run · Floor ${activeRun.floor + 1}` : '⚔️ Enter the dungeon'}
+      </button>
+    </section>
+
     <section class="menu-grid">
+      <button class="menu-card" data-action="dungeon"><span class="icon">🏰</span><h3>Dungeon</h3>
+        <p>Battle monsters across 3 branching floors and unlock permanent upgrades.</p></button>
       <button class="menu-card" data-action="campaign"><span class="icon">🗺️</span><h3>Campaign</h3>
         <p>Five worlds from middle C to virtuoso. Earn up to three stars per stage.</p></button>
       <button class="menu-card" data-action="free"><span class="icon">🎛️</span><h3>Free Play</h3>
@@ -86,6 +101,8 @@ export function renderHome(app: App): void {
   on('continue', () => app.startGame(stageSpec(nextStage)));
   on('practice', () => app.startGame(quickPracticeSpec(app)));
   on('daily', () => app.startGame(daily.spec));
+  on('dungeon-enter', () => app.show('dungeon'));
+  on('dungeon', () => app.show('dungeon'));
   on('campaign', () => app.show('campaign'));
   on('free', () => app.show('free'));
   on('stats', () => app.show('stats'));

@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
+import type { MusicSource, NoteEvent } from '../music/generator';
+import { keyByName, spellMidi } from '../music/theory';
+import { Combat, type CombatEvent, heroDamage, isHardEvent } from './combat';
+import { instantiate, monsterById } from './monsters';
+import type { HeroState } from './run';
+
+function source(entries: [number, number, ...number[]][], opts: { accidental?: boolean } = {}): MusicSource {
+  const events: NoteEvent[] = entries.map(([beat, duration, ...midis], i) => ({
+    id: i + 1,
+    beat,
+    duration,
+    notes: midis.map((midi) => ({
+      pitch: spellMidi(midi),
+      midi,
+      clef: 'treble' as const,
+      accidental: opts.accidental ? 1 : null,
+    })),
+  }));
+  let offset = 0;
+  return {
+    key: keyByName('C'),
+    clefs: ['treble'],
+    generateBars: () => {
+      const batch = events.map((e, i) => ({ ...e, id: offset * 100 + i + 1, beat: e.beat + offset }));
+      offset += Math.max(4, entries.length);
+      return batch;
+    },
+  };
+}
+
+function config(overrides: Partial<SessionConfig> = {}): SessionConfig {
+  return {
+    mode: 'wait',
+    bpm: 60,
+    bars: null,
+    useHealth: false,
+    tempoRamp: false,
+    acceptAnyOctave: false,
+    leadInBeats: 4,
+    timingLeniency: 1,
+    ...overrides,
+  };
+}
+
+function advanceBoth(session: GameSession, combat: Combat, ms: number): void {
+  for (let t = 0; t < ms - 1e-9; t += 10) {
+    const dt = Math.min(10, ms - t);
+    session.update(dt);
+    combat.update(dt);
+  }
+}
+
+function makeHero(overrides: Partial<HeroState> = {}): HeroState {
+  return {
+    hp: 100,
+    maxHp: 100,
+    gold: 0,
+    potions: 0,
+    relics: [],
+    phoenixUsed: false,
+    ...overrides,
+  };
+}
+
+describe('heroDamage', () => {
+  it('computes base, chord crit, flow, armored, and relic modifiers', () => {
+    const base = {
+      judgment: 'perfect' as const,
+      noteCount: 1,
+      hard: false,
+      multiplier: 1,
+      flow: false,
+      damageMult: 1,
+      relics: [] as const,
+      armored: false,
+    };
+    expect(heroDamage(base)).toEqual({ damage: 10, crit: false });
+    expect(heroDamage({ ...base, noteCount: 2 })).toEqual({ damage: 23, crit: true });
+    expect(heroDamage({ ...base, flow: true })).toEqual({ damage: 20, crit: false });
+    expect(heroDamage({ ...base, judgment: 'good', armored: true })).toEqual({ damage: 2, crit: false });
+    expect(heroDamage({ ...base, hard: true, relics: ['ledgerLens'] })).toEqual({ damage: 20, crit: true });
+    expect(heroDamage({ ...base, multiplier: 3, relics: ['crescendo'] })).toEqual({ damage: 14, crit: false });
+    expect(heroDamage({ ...base, relics: ['sharpBlade'] })).toEqual({ damage: 12, crit: false });
+  });
+
+  it('detects hard events by accidentals or ledger lines', () => {
+    const easy: NoteEvent = {
+      id: 1,
+      beat: 0,
+      duration: 1,
+      notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }], // E4 = bottom line
+    };
+    const ledger: NoteEvent = {
+      id: 2,
+      beat: 1,
+      duration: 1,
+      notes: [{ pitch: spellMidi(60), midi: 60, clef: 'treble', accidental: null }], // C4 = ledger line
+    };
+    const accidental: NoteEvent = {
+      id: 3,
+      beat: 2,
+      duration: 1,
+      notes: [{ pitch: spellMidi(66), midi: 66, clef: 'treble', accidental: 1 }],
+    };
+    expect(isHardEvent(easy)).toBe(false);
+    expect(isHardEvent(ledger)).toBe(true);
+    expect(isHardEvent(accidental)).toBe(true);
+  });
+});
+
+describe('Combat', () => {
+  it('attacks the hero after intervalMs, applies enrage on wrong notes, and resets enrage', () => {
+    const src = source([
+      [0, 1, 64],
+      [1, 1, 65],
+      [2, 1, 67],
+      [3, 1, 69],
+    ]);
+    const session = new GameSession(config(), src);
+    const hero = makeHero();
+    const monster = instantiate(monsterById('offkey-slime'), 0, 1); // dmg 8, 7000ms
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+    const log: CombatEvent[] = [];
+    combat.on((e) => log.push(e));
+
+    // Wrong note enrages +1
+    session.noteOn(60);
+    expect(combat.enrage).toBe(1);
+    expect(log.some((e) => e.type === 'enrage' && e.stacks === 1)).toBe(true);
+
+    // Advance up to windup and through attack
+    advanceBoth(session, combat, 6000);
+    expect(log.some((e) => e.type === 'monsterWindup')).toBe(true);
+    expect(combat.windingUp).toBe(true);
+
+    advanceBoth(session, combat, 1000);
+    expect(hero.hp).toBe(100 - Math.round(8 * 1.25)); // 90
+    expect(combat.enrage).toBe(0);
+    expect(log.find((e) => e.type === 'monsterAttack')).toMatchObject({ damage: 10, enraged: 1 });
+    combat.destroy();
+  });
+
+  it('ends the session with victory when the monster reaches 0 HP', () => {
+    const src = source([
+      [0, 1, 64],
+      [1, 1, 64],
+      [2, 1, 64],
+      [3, 1, 64],
+    ]);
+    const session = new GameSession(config(), src);
+    const hero = makeHero();
+    const monster = { ...instantiate(monsterById('flat-bat'), 0, 1), maxHp: 25 };
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+    const log: CombatEvent[] = [];
+    combat.on((e) => log.push(e));
+
+    session.noteOn(64);
+    session.noteOn(64);
+    session.noteOn(64); // 30 dmg >= 25
+    expect(combat.monsterHp).toBe(0);
+    expect(combat.outcome).toBe('victory');
+    expect(session.finished).toBe(true);
+    expect(log.filter((e) => e.type === 'end')).toEqual([{ type: 'end', outcome: 'victory' }]);
+    combat.destroy();
+  });
+
+  it('ends with defeat at 0 HP and revives once with Phoenix Feather', () => {
+    const src = source([[0, 1, 64]]);
+    const session = new GameSession(config(), src);
+    const hero = makeHero({ hp: 5, maxHp: 100, relics: ['phoenixFeather'] });
+    const monster = instantiate(monsterById('offkey-slime'), 0, 1); // dmg 8, 7000ms
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+    const log: CombatEvent[] = [];
+    combat.on((e) => log.push(e));
+
+    advanceBoth(session, combat, 7000);
+    expect(hero.phoenixUsed).toBe(true);
+    expect(hero.hp).toBe(30);
+    expect(combat.outcome).toBeNull();
+    expect(log.some((e) => e.type === 'revive')).toBe(true);
+
+    hero.hp = 5;
+    advanceBoth(session, combat, 7000);
+    expect(hero.hp).toBe(0);
+    expect(combat.outcome).toBe('defeat');
+    expect(session.finished).toBe(true);
+    combat.destroy();
+  });
+
+  it('handles calmMind, regenerating, fury bursts, and boss phase2', () => {
+    const src = source([
+      [0, 1, 64],
+      [1, 1, 64],
+    ]);
+    const session = new GameSession(config(), src);
+    const hero = makeHero({ relics: ['calmMind', 'furyPedal'] });
+    const monster = instantiate(monsterById('mossy-slime'), 1, 1); // regenerating, 70 hp, 7500ms
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+
+    // First wrong note ignored by calmMind; second enrages
+    session.noteOn(60);
+    expect(combat.enrage).toBe(0);
+    session.noteOn(60);
+    expect(combat.enrage).toBe(1);
+
+    // Damage monster (prior wrong notes make judgment 'good' = 4 dmg) then let it attack and regenerate
+    session.noteOn(64);
+    expect(combat.monsterHp).toBe(66);
+    advanceBoth(session, combat, 7500);
+    expect(combat.monsterHp).toBe(66 + Math.round(70 * 0.06)); // 70
+    combat.destroy();
+
+    // Boss phase2 + Fury burst
+    const bossSession = new GameSession(config(), source([[0, 1, 64]]));
+    const bossHero = makeHero({ relics: ['furyPedal'] });
+    const boss = instantiate(monsterById('bone-conductor'), 0, 1); // 240 hp, 6500ms
+    const bossCombat = new Combat(bossSession, bossHero, boss, { damageMult: 1 });
+    const events: CombatEvent[] = [];
+    bossCombat.on((e) => events.push(e));
+
+    bossSession.flow = FLOW_MAX;
+    bossSession.activateFlow(); // 25% of 240 = 60 dmg -> 180 hp
+    expect(bossCombat.monsterHp).toBe(180);
+    expect(events.some((e) => e.type === 'fury' && e.damage === 60)).toBe(true);
+
+    bossCombat.monsterHp = 121;
+    bossSession.noteOn(64); // >= 10 dmg -> <= 111 hp <= 120 (50%)
+    expect(bossCombat.phase2).toBe(true);
+    expect(events.some((e) => e.type === 'phase2')).toBe(true);
+    bossCombat.destroy();
+  });
+});

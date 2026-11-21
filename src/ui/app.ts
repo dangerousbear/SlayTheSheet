@@ -1,4 +1,5 @@
 import { AudioEngine } from '../audio/audio';
+import type { RunSummary } from '../dungeon/run';
 import type { RewardReport } from '../game/rewards';
 import type { GameSpec } from '../game/modes';
 import { type Profile, clearProfile, createProfile, loadProfile, saveProfile } from '../game/profile';
@@ -9,6 +10,8 @@ import { ComputerKeyboard } from '../input/keyboard';
 import { type InputSource, InputHub } from '../input/inputHub';
 import { MidiManager } from '../input/midi';
 import { renderCampaign } from './campaign';
+import { renderDungeon } from './dungeon';
+import { FightController } from './fight';
 import { renderFreePlay } from './freeplay';
 import { GameController } from './game';
 import { renderHome } from './home';
@@ -17,7 +20,7 @@ import { renderResults } from './results';
 import { renderSettings } from './settings';
 import { renderStats } from './stats';
 
-export type ScreenName = 'home' | 'campaign' | 'free' | 'stats' | 'settings';
+export type ScreenName = 'home' | 'campaign' | 'free' | 'stats' | 'settings' | 'dungeon';
 
 export class App {
   profile: Profile;
@@ -28,7 +31,7 @@ export class App {
   readonly screen: HTMLElement;
   private readonly header: HTMLElement;
   private readonly toasts: HTMLElement;
-  private game: GameController | null = null;
+  private game: { destroy(): void; readonly session: GameSession } | null = null;
   private keyboardActive = false;
   private cleanup: (() => void) | null = null;
   private knownDevices = new Set<string>();
@@ -81,6 +84,7 @@ export class App {
       free: renderFreePlay,
       stats: renderStats,
       settings: renderSettings,
+      dungeon: (app) => renderDungeon(app),
     };
     renderers[name](this);
     window.scrollTo(0, 0);
@@ -92,6 +96,22 @@ export class App {
     this.audio.unlock();
     document.body.classList.add('playing');
     this.game = new GameController(this, spec, this.screen);
+  }
+
+  startFight(nodeId: string): void {
+    this.teardown();
+    this.audio.unlock();
+    document.body.classList.add('playing');
+    this.game = new FightController(this, nodeId, this.screen);
+  }
+
+  showDungeonRunEnd(summary: RunSummary): void {
+    this.teardown();
+    document.body.classList.remove('playing');
+    this.setKeyboardActive(false);
+    renderDungeon(this, summary);
+    window.scrollTo(0, 0);
+    this.renderHeader();
   }
 
   showResults(spec: GameSpec, summary: SessionSummary, report: RewardReport): void {

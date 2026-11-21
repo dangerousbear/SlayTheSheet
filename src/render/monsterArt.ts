@@ -1,0 +1,884 @@
+import type { MonsterArt, MonsterPalette } from '../dungeon/monsters';
+
+export interface MonsterAnim {
+  t: number;
+  windup: number;
+  hurt: number;
+  dying: number;
+  lunge?: number;
+  crown?: boolean;
+}
+
+export interface HeroAnim {
+  t: number;
+  lunge: number;
+  hurt: number;
+  fury: boolean;
+}
+
+function parseHex(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.replace(/./g, (c) => c + c) : clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixColor(hex: string, target: [number, number, number], amount: number): string {
+  if (amount <= 0.01) return hex;
+  const a = Math.min(1, Math.max(0, amount));
+  const [r, g, b] = parseHex(hex);
+  const nr = Math.round(r + (target[0] - r) * a);
+  const ng = Math.round(g + (target[1] - g) * a);
+  const nb = Math.round(b + (target[2] - b) * a);
+  return `rgb(${nr},${ng},${nb})`;
+}
+
+function shadow(ctx: CanvasRenderingContext2D, cx: number, baseY: number, rx: number): void {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY, rx, rx * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCrown(ctx: CanvasRenderingContext2D, cx: number, topY: number, w: number, h: number): void {
+  ctx.save();
+  ctx.fillStyle = '#fbbf24';
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = Math.max(1.5, w * 0.05);
+  ctx.beginPath();
+  ctx.moveTo(cx - w * 0.5, topY);
+  ctx.lineTo(cx - w * 0.55, topY - h * 0.9);
+  ctx.lineTo(cx - w * 0.22, topY - h * 0.4);
+  ctx.lineTo(cx, topY - h * 1.15);
+  ctx.lineTo(cx + w * 0.22, topY - h * 0.4);
+  ctx.lineTo(cx + w * 0.55, topY - h * 0.9);
+  ctx.lineTo(cx + w * 0.5, topY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(cx, topY - h * 0.35, w * 0.09, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawHero(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  size: number,
+  anim: HeroAnim,
+): void {
+  const { t, lunge, hurt, fury } = anim;
+  const bob = Math.sin(t / 280) * size * 0.025;
+  const shiftX = Math.sin(lunge * Math.PI) * size * 0.58 - hurt * size * 0.14;
+  const x = cx + shiftX;
+  const y = baseY + bob;
+
+  const tint = (hex: string) => mixColor(hex, [248, 80, 80], hurt * 0.72);
+
+  shadow(ctx, x, baseY, size * 0.34);
+  ctx.save();
+
+  if (fury) {
+    const pulse = 0.7 + 0.3 * Math.sin(t / 90);
+    const aura = ctx.createRadialGradient(x, y - size * 0.48, size * 0.08, x, y - size * 0.48, size * 0.75);
+    aura.addColorStop(0, `rgba(251, 191, 36, ${0.42 * pulse})`);
+    aura.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(x, y - size * 0.48, size * 0.75, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Lute on back
+  ctx.save();
+  ctx.translate(x - size * 0.16, y - size * 0.46);
+  ctx.rotate(-0.55);
+  ctx.fillStyle = tint('#92400e');
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = Math.max(1.5, size * 0.02);
+  ctx.fillRect(-size * 0.03, -size * 0.42, size * 0.06, size * 0.32);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, size * 0.15, size * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(0, -size * 0.02, size * 0.05, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Flowing cape
+  const flutter = Math.sin(t / 190) * size * 0.05;
+  ctx.fillStyle = tint(fury ? '#d97706' : '#dc2626');
+  ctx.beginPath();
+  ctx.moveTo(x - size * 0.08, y - size * 0.62);
+  ctx.quadraticCurveTo(x - size * 0.42, y - size * 0.35 + flutter, x - size * 0.38, y - size * 0.06 + flutter);
+  ctx.lineTo(x - size * 0.08, y - size * 0.12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Legs / boots
+  ctx.fillStyle = tint('#1e293b');
+  ctx.fillRect(x - size * 0.14, y - size * 0.24, size * 0.11, size * 0.24);
+  ctx.fillRect(x + size * 0.03, y - size * 0.24, size * 0.11, size * 0.24);
+
+  // Armored tunic
+  ctx.fillStyle = tint('#3b82f6');
+  ctx.strokeStyle = '#1e1b4b';
+  ctx.lineWidth = Math.max(1.5, size * 0.024);
+  ctx.beginPath();
+  ctx.roundRect(x - size * 0.18, y - size * 0.62, size * 0.36, size * 0.4, size * 0.07);
+  ctx.fill();
+  ctx.stroke();
+
+  // Chest trim & belt
+  ctx.fillStyle = tint('#94a3b8');
+  ctx.fillRect(x - size * 0.18, y - size * 0.36, size * 0.36, size * 0.06);
+  ctx.fillStyle = '#fbbf24';
+  ctx.fillRect(x - size * 0.04, y - size * 0.36, size * 0.08, size * 0.06);
+
+  // Helmet & plume
+  ctx.fillStyle = tint('#cbd5e1');
+  ctx.beginPath();
+  ctx.arc(x, y - size * 0.77, size * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Plume
+  ctx.fillStyle = tint(fury ? '#fef08a' : '#22d3ee');
+  ctx.beginPath();
+  ctx.moveTo(x - size * 0.05, y - size * 0.95);
+  ctx.quadraticCurveTo(x - size * 0.28, y - size * 1.12 + flutter * 0.5, x - size * 0.3, y - size * 0.85);
+  ctx.quadraticCurveTo(x - size * 0.16, y - size * 0.9, x - size * 0.02, y - size * 0.92);
+  ctx.fill();
+
+  // Visor slit & determined eyes
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(x - size * 0.02, y - size * 0.81, size * 0.2, size * 0.08, size * 0.03);
+  ctx.fill();
+  ctx.fillStyle = fury ? '#fde047' : '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(x + size * 0.08, y - size * 0.77, size * 0.028, 0, Math.PI * 2);
+  ctx.arc(x + size * 0.14, y - size * 0.77, size * 0.025, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sword (treble-clef hilt!)
+  ctx.save();
+  const swing = lunge > 0 ? Math.sin(lunge * Math.PI) * 1.05 : Math.sin(t / 340) * 0.04;
+  ctx.translate(x + size * 0.18, y - size * 0.44);
+  ctx.rotate(-0.45 + swing);
+  // Blade
+  ctx.fillStyle = fury ? '#fef08a' : '#e2e8f0';
+  ctx.strokeStyle = fury ? '#f59e0b' : '#475569';
+  ctx.lineWidth = Math.max(1.2, size * 0.018);
+  ctx.beginPath();
+  ctx.moveTo(0, -size * 0.04);
+  ctx.lineTo(size * 0.5, -size * 0.03);
+  ctx.lineTo(size * 0.58, 0);
+  ctx.lineTo(size * 0.5, size * 0.03);
+  ctx.lineTo(0, size * 0.04);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Crossguard
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = Math.max(2, size * 0.036);
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.08, -Math.PI * 0.7, Math.PI * 0.7);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function drawMonster(
+  ctx: CanvasRenderingContext2D,
+  art: MonsterArt,
+  palette: MonsterPalette,
+  cx: number,
+  baseY: number,
+  size: number,
+  anim: MonsterAnim,
+): void {
+  const { t, windup, hurt, dying, lunge = 0, crown = false } = anim;
+  const deathScale = 1 - dying * 0.55;
+  const effSize = size * deathScale;
+  const jitter = windup > 0 ? Math.sin(t * 0.08) * size * 0.04 * windup : 0;
+  const shiftX = jitter - Math.sin(lunge * Math.PI) * size * 0.6 + hurt * size * 0.14;
+  const x = cx + shiftX;
+  const y = baseY + dying * size * 0.15;
+
+  const body = mixColor(palette.body, [255, 255, 255], hurt * 0.78);
+  const accent = mixColor(palette.accent, [255, 255, 255], hurt * 0.7);
+  const eye = mixColor(palette.eye, [255, 255, 255], hurt * 0.5);
+
+  ctx.save();
+  ctx.globalAlpha *= Math.max(0, 1 - dying);
+
+  shadow(ctx, x, baseY, effSize * 0.42);
+
+  if (windup > 0) {
+    const pulse = 0.55 + 0.45 * Math.sin(t / 70);
+    const glow = ctx.createRadialGradient(x, y - effSize * 0.45, effSize * 0.1, x, y - effSize * 0.45, effSize * 0.85);
+    glow.addColorStop(0, `rgba(239, 68, 68, ${0.42 * windup * pulse})`);
+    glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y - effSize * 0.45, effSize * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.lineWidth = Math.max(1.5, effSize * 0.025);
+  ctx.strokeStyle = windup > 0.2 ? '#ef4444' : '#0f0a1a';
+
+  switch (art) {
+    case 'slime':
+      drawSlime(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'bat':
+      drawBat(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'skeleton':
+      drawSkeleton(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'goblin':
+      drawGoblin(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'spider':
+      drawSpider(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'ghost':
+      drawGhost(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'golem':
+      drawGolem(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'imp':
+      drawImp(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'dragon':
+      drawDragon(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+  }
+
+  ctx.restore();
+}
+
+function drawSlime(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const squash = 1 + Math.sin(t / 240) * 0.08;
+  const w = s * 0.5 * squash;
+  const h = (s * 0.68) / squash;
+  const grad = ctx.createLinearGradient(x, y - h, x, y);
+  grad.addColorStop(0, body);
+  grad.addColorStop(1, accent);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x - w, y - s * 0.04);
+  ctx.bezierCurveTo(x - w * 1.05, y - h * 1.15, x + w * 1.05, y - h * 1.15, x + w, y - s * 0.04);
+  ctx.quadraticCurveTo(x, y + s * 0.03, x - w, y - s * 0.04);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glossy highlight & bubbles
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(x - w * 0.38, y - h * 0.66, w * 0.18, h * 0.1, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eyes facing left
+  for (const dx of [-0.26, 0.06]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + w * dx, y - h * 0.42, s * 0.065, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f0a1a';
+    ctx.beginPath();
+    ctx.arc(x + w * dx - s * 0.018, y - h * 0.42, s * 0.03, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.beginPath();
+  ctx.arc(x - w * 0.1, y - h * 0.22, s * 0.08, 0.15, Math.PI - 0.15);
+  ctx.stroke();
+}
+
+function drawBat(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const cy = y - s * 0.56 + Math.sin(t / 200) * s * 0.08;
+  const flap = Math.sin(t / 110) * 0.45;
+
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.translate(x + dir * s * 0.12, cy);
+    ctx.rotate(dir * flap);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(dir * s * 0.35, -s * 0.32, dir * s * 0.56, -s * 0.06);
+    ctx.quadraticCurveTo(dir * s * 0.42, s * 0.14, dir * s * 0.3, s * 0.06);
+    ctx.quadraticCurveTo(dir * s * 0.18, s * 0.16, 0, s * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Ears & body
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.14, cy - s * 0.12);
+  ctx.lineTo(x - s * 0.2, cy - s * 0.36);
+  ctx.lineTo(x - s * 0.04, cy - s * 0.18);
+  ctx.lineTo(x + s * 0.04, cy - s * 0.18);
+  ctx.lineTo(x + s * 0.2, cy - s * 0.36);
+  ctx.lineTo(x + s * 0.14, cy - s * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(x, cy, s * 0.22, s * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes & fangs
+  for (const dx of [-0.09, 0.05]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy - s * 0.04, s * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#ffffff';
+  for (const dx of [-0.07, 0.03]) {
+    ctx.beginPath();
+    ctx.moveTo(x + s * dx - s * 0.02, cy + s * 0.06);
+    ctx.lineTo(x + s * dx, cy + s * 0.13);
+    ctx.lineTo(x + s * dx + s * 0.02, cy + s * 0.06);
+    ctx.fill();
+  }
+}
+
+function drawSkeleton(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const bob = Math.sin(t / 240) * s * 0.025;
+  const cy = y + bob;
+
+  // Legs & spine
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.055);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.1, cy - s * 0.26);
+  ctx.lineTo(x - s * 0.13, cy);
+  ctx.moveTo(x + s * 0.1, cy - s * 0.26);
+  ctx.lineTo(x + s * 0.13, cy);
+  ctx.moveTo(x, cy - s * 0.62);
+  ctx.lineTo(x, cy - s * 0.26);
+  ctx.stroke();
+
+  // Ribs
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(2, s * 0.038);
+  for (let i = 0; i < 3; i++) {
+    const ry = cy - s * (0.52 - i * 0.075);
+    ctx.beginPath();
+    ctx.moveTo(x - s * 0.15, ry);
+    ctx.lineTo(x + s * 0.15, ry);
+    ctx.stroke();
+  }
+
+  // Baton or drumstick arm
+  const wave = Math.sin(t / 190) * 0.25;
+  ctx.save();
+  ctx.translate(x - s * 0.16, cy - s * 0.52);
+  ctx.rotate(-0.4 + wave);
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.04);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-s * 0.22, s * 0.08);
+  ctx.stroke();
+  ctx.strokeStyle = crown ? '#fbbf24' : '#d97706';
+  ctx.lineWidth = Math.max(1.5, s * 0.025);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.22, s * 0.08);
+  ctx.lineTo(-s * 0.44, -s * 0.16);
+  ctx.stroke();
+  ctx.fillStyle = crown ? '#fef08a' : '#f5f5f4';
+  ctx.beginPath();
+  ctx.arc(-s * 0.44, -s * 0.16, s * 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Skull
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.025);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x, cy - s * 0.76, s * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillRect(x - s * 0.11, cy - s * 0.64, s * 0.22, s * 0.09);
+  ctx.strokeRect(x - s * 0.11, cy - s * 0.64, s * 0.22, s * 0.09);
+
+  // Eye sockets & glowing pupils
+  for (const dx of [-0.08, 0.04]) {
+    ctx.fillStyle = '#0f0a1a';
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy - s * 0.76, s * 0.052, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + s * dx - s * 0.01, cy - s * 0.76, s * 0.024, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, x, cy - s * 0.94, s * 0.3, s * 0.18);
+}
+
+function drawGoblin(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const bob = Math.sin(t / 220) * s * 0.03;
+  const cy = y + bob;
+
+  // Feet
+  ctx.fillStyle = body;
+  ctx.fillRect(x - s * 0.15, cy - s * 0.16, s * 0.11, s * 0.16);
+  ctx.fillRect(x + s * 0.04, cy - s * 0.16, s * 0.11, s * 0.16);
+
+  // Tunic body
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.22, cy - s * 0.56, s * 0.44, s * 0.42, s * 0.08);
+  ctx.fill();
+  ctx.stroke();
+
+  // Pointy ears
+  ctx.fillStyle = body;
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dir * s * 0.16, cy - s * 0.74);
+    ctx.lineTo(x + dir * s * 0.44, cy - s * 0.84);
+    ctx.lineTo(x + dir * s * 0.16, cy - s * 0.64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Head
+  ctx.beginPath();
+  ctx.ellipse(x, cy - s * 0.72, s * 0.22, s * 0.19, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes
+  for (const dx of [-0.09, 0.05]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy - s * 0.74, s * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f0a1a';
+    ctx.beginPath();
+    ctx.arc(x + s * dx - s * 0.012, cy - s * 0.74, s * 0.02, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Brass horn pointed left
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.14, cy - s * 0.58);
+  ctx.lineTo(x - s * 0.46, cy - s * 0.72);
+  ctx.lineTo(x - s * 0.48, cy - s * 0.52);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawSpider(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const cy = y - s * 0.34 + Math.sin(t / 210) * s * 0.03;
+
+  // 8 animated legs
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.036);
+  for (let i = 0; i < 4; i++) {
+    const phase = Math.sin(t / 140 + i * 1.4) * s * 0.04;
+    for (const dir of [-1, 1]) {
+      const kneeX = x + dir * s * (0.28 + i * 0.05);
+      const kneeY = cy - s * (0.14 - i * 0.04) + phase * dir;
+      const footX = x + dir * s * (0.44 + (i % 2) * 0.08);
+      const footY = y - s * 0.02;
+      ctx.beginPath();
+      ctx.moveTo(x + dir * s * 0.1, cy);
+      ctx.lineTo(kneeX, kneeY);
+      ctx.lineTo(footX, footY);
+      ctx.stroke();
+    }
+  }
+
+  // Abdomen (right/back)
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.024);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.14, cy - s * 0.08, s * 0.26, s * 0.22, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Spore spots
+  ctx.fillStyle = accent;
+  for (const [dx, dy, r] of [
+    [0.12, -0.14, 0.06],
+    [0.24, -0.05, 0.045],
+    [0.06, -0.02, 0.04],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy + s * dy, s * r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Head (left/front)
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.14, cy + s * 0.02, s * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cluster of glowing eyes
+  ctx.fillStyle = eye;
+  for (const [dx, dy, r] of [
+    [-0.22, -0.02, 0.036],
+    [-0.14, -0.03, 0.032],
+    [-0.24, 0.05, 0.024],
+    [-0.16, 0.05, 0.024],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy + s * dy, s * r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawGhost(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const cy = y - s * 0.08 + Math.sin(t / 300) * s * 0.06;
+  ctx.save();
+  ctx.globalAlpha *= 0.88;
+
+  const grad = ctx.createLinearGradient(x, cy - s * 0.85, x, cy);
+  grad.addColorStop(0, body);
+  grad.addColorStop(1, accent);
+  ctx.fillStyle = grad;
+
+  const wave = (i: number) => Math.sin(t / 200 + i * 1.5) * s * 0.04;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.3, cy - s * 0.06 + wave(0));
+  ctx.bezierCurveTo(x - s * 0.34, cy - s * 0.92, x + s * 0.34, cy - s * 0.92, x + s * 0.3, cy - s * 0.06 + wave(3));
+  ctx.quadraticCurveTo(x + s * 0.18, cy + s * 0.06 + wave(2), x + s * 0.08, cy - s * 0.05 + wave(2));
+  ctx.quadraticCurveTo(x, cy + s * 0.07 + wave(1), x - s * 0.1, cy - s * 0.05 + wave(1));
+  ctx.quadraticCurveTo(x - s * 0.2, cy + s * 0.06 + wave(0), x - s * 0.3, cy - s * 0.06 + wave(0));
+  ctx.fill();
+  ctx.stroke();
+
+  // Eyes & singing mouth
+  for (const dx of [-0.11, 0.05]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.ellipse(x + s * dx, cy - s * 0.54, s * 0.05, s * 0.07, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#0f0a1a';
+  ctx.beginPath();
+  ctx.ellipse(x - s * 0.03, cy - s * 0.38, s * 0.055, s * 0.075, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (crown) drawCrown(ctx, x, cy - s * 0.78, s * 0.26, s * 0.15);
+  ctx.restore();
+}
+
+function drawGolem(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const breathe = Math.sin(t / 420) * s * 0.02;
+  const cy = y + breathe;
+
+  // Thick stone legs
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.22, cy - s * 0.28, s * 0.16, s * 0.28, s * 0.04);
+  ctx.roundRect(x + s * 0.06, cy - s * 0.28, s * 0.16, s * 0.28, s * 0.04);
+  ctx.fill();
+  ctx.stroke();
+
+  // Heavy torso block
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.32, cy - s * 0.74, s * 0.64, s * 0.48, s * 0.08);
+  ctx.fill();
+  ctx.stroke();
+
+  // Stone arms/fists
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.48, cy - s * 0.66, s * 0.16, s * 0.4, s * 0.05);
+  ctx.roundRect(x + s * 0.32, cy - s * 0.66, s * 0.16, s * 0.4, s * 0.05);
+  ctx.fill();
+  ctx.stroke();
+
+  // Head slab
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.18, cy - s * 0.92, s * 0.36, s * 0.22, s * 0.06);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing rune cracks
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(2, s * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.18, cy - s * 0.62);
+  ctx.lineTo(x - s * 0.04, cy - s * 0.5);
+  ctx.lineTo(x + s * 0.14, cy - s * 0.56);
+  ctx.moveTo(x - s * 0.04, cy - s * 0.5);
+  ctx.lineTo(x + s * 0.02, cy - s * 0.34);
+  ctx.stroke();
+
+  // Visor eyes
+  ctx.fillStyle = eye;
+  ctx.fillRect(x - s * 0.12, cy - s * 0.84, s * 0.09, s * 0.05);
+  ctx.fillRect(x + s * 0.01, cy - s * 0.84, s * 0.09, s * 0.05);
+}
+
+function drawImp(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const hop = Math.abs(Math.sin(t / 240)) * s * 0.05;
+  const cy = y - hop;
+
+  // Tail
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.035);
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.14, cy - s * 0.22);
+  ctx.quadraticCurveTo(x + s * 0.42, cy - s * 0.18 + Math.sin(t / 150) * s * 0.08, x + s * 0.38, cy - s * 0.42);
+  ctx.stroke();
+
+  // Mini wings
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.08, cy - s * 0.48);
+  ctx.lineTo(x + s * 0.38, cy - s * 0.68);
+  ctx.lineTo(x + s * 0.26, cy - s * 0.36);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Body & head
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.025);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(x, cy - s * 0.34, s * 0.18, s * 0.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, cy - s * 0.66, s * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Horns
+  ctx.fillStyle = '#fde68a';
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dir * s * 0.08, cy - s * 0.78);
+    ctx.lineTo(x + dir * s * 0.2, cy - s * 0.98);
+    ctx.lineTo(x + dir * s * 0.15, cy - s * 0.73);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Eyes
+  for (const dx of [-0.08, 0.04]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy - s * 0.67, s * 0.04, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Pitchfork with flame
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = Math.max(2, s * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.22, cy - s * 0.12);
+  ctx.lineTo(x - s * 0.34, cy - s * 0.72);
+  ctx.stroke();
+  const flicker = Math.sin(t / 80) * s * 0.03;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.34, cy - s * 0.76 + flicker, s * 0.075, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawDragon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const breathe = Math.sin(t / 320) * s * 0.03;
+  const wingFlap = Math.sin(t / 240) * 0.14;
+
+  // Large back wing
+  ctx.save();
+  ctx.translate(x + s * 0.06, y - s * 0.56);
+  ctx.rotate(wingFlap);
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(s * 0.42, -s * 0.44);
+  ctx.lineTo(s * 0.54, -s * 0.05);
+  ctx.quadraticCurveTo(s * 0.3, s * 0.14, 0, s * 0.16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Tail
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.16, y - s * 0.16);
+  ctx.quadraticCurveTo(x + s * 0.54, y - s * 0.12, x + s * 0.5, y - s * 0.42);
+  ctx.lineTo(x + s * 0.42, y - s * 0.38);
+  ctx.quadraticCurveTo(x + s * 0.42, y - s * 0.2, x + s * 0.12, y - s * 0.28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Body & belly plates
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.06, y - s * 0.32, s * 0.28, s * 0.26, -0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.ellipse(x - s * 0.02, y - s * 0.3, s * 0.14, s * 0.2, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Neck & head facing left
+  const hy = y - s * 0.72 + breathe;
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.08, y - s * 0.44);
+  ctx.quadraticCurveTo(x - s * 0.18, hy + s * 0.16, x - s * 0.12, hy);
+  ctx.lineTo(x + s * 0.08, hy - s * 0.04);
+  ctx.quadraticCurveTo(x + s * 0.14, y - s * 0.48, x + s * 0.12, y - s * 0.38);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Snout & jaw
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.42, hy - s * 0.12, s * 0.46, s * 0.22, s * 0.07);
+  ctx.fill();
+  ctx.stroke();
+
+  // Horns
+  ctx.fillStyle = '#fbbf24';
+  for (const dx of [-0.02, 0.08]) {
+    ctx.beginPath();
+    ctx.moveTo(x + s * dx, hy - s * 0.1);
+    ctx.lineTo(x + s * (dx + 0.14), hy - s * 0.3);
+    ctx.lineTo(x + s * (dx + 0.06), hy - s * 0.06);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Eye & fangs
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.16, hy - s * 0.03, s * 0.045, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  for (const fx of [-0.36, -0.28]) {
+    ctx.beginPath();
+    ctx.moveTo(x + s * fx, hy + s * 0.08);
+    ctx.lineTo(x + s * fx + s * 0.02, hy + s * 0.15);
+    ctx.lineTo(x + s * fx + s * 0.04, hy + s * 0.08);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, x - s * 0.1, hy - s * 0.12, s * 0.22, s * 0.12);
+}

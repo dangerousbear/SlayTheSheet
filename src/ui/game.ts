@@ -161,7 +161,7 @@ export class GameController {
       this.session.end();
       return;
     }
-    const back: Record<GameSpec['kind'], ScreenName> = { campaign: 'campaign', free: 'free', daily: 'home' };
+    const back: Record<GameSpec['kind'], ScreenName> = { campaign: 'campaign', free: 'free', daily: 'home', dungeon: 'dungeon' };
     this.app.show(back[this.spec.kind]);
   }
 

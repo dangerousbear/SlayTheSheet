@@ -168,6 +168,27 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     description: 'Hit 1,000 notes in total.',
     check: ({ profile }) => profile.totals.notesHit >= 1000,
   },
+  {
+    id: 'dungeon-first-blood',
+    icon: '🗡️',
+    name: 'First Blood',
+    description: 'Slay your first monster in the Dungeon of Discord.',
+    check: ({ spec, summary }) => spec.kind === 'dungeon' && summary.completed,
+  },
+  {
+    id: 'dungeon-boss',
+    icon: '🐉',
+    name: 'Giant Slayer',
+    description: 'Defeat a dungeon boss.',
+    check: ({ profile }) => profile.dungeon.stats.bossesSlain >= 1,
+  },
+  {
+    id: 'dungeon-victory',
+    icon: '👑',
+    name: 'Conqueror of Discord',
+    description: 'Conquer all three floors of the Dungeon of Discord.',
+    check: ({ profile }) => profile.dungeon.stats.victories >= 1,
+  },
 ];
 
 export function achievementById(id: string): Achievement | undefined {

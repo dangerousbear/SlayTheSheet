@@ -1,3 +1,4 @@
+import { type DungeonProfile, createDungeonProfile } from '../dungeon/meta';
 import { type DifficultySettings, cloneSettings } from '../music/difficulty';
 import type { NoteStats } from './mastery';
 
@@ -38,6 +39,7 @@ export interface Profile {
   totals: { sessions: number; notesHit: number; chordsHit: number; playTimeMs: number; perfects: number };
   freePlay: { modeId: string; presetId: string; custom: DifficultySettings | null };
   settings: Settings;
+  dungeon: DungeonProfile;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -67,6 +69,7 @@ export function createProfile(): Profile {
     totals: { sessions: 0, notesHit: 0, chordsHit: 0, playTimeMs: 0, perfects: 0 },
     freePlay: { modeId: 'practice', presetId: 'beginner', custom: null },
     settings: { ...DEFAULT_SETTINGS },
+    dungeon: createDungeonProfile(),
   };
 }
 
@@ -97,6 +100,13 @@ export function loadProfile(storage: KeyValueStorage): Profile {
         custom: saved.freePlay?.custom ? cloneSettings(saved.freePlay.custom) : null,
       },
       settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+      dungeon: {
+        ...fresh.dungeon,
+        ...saved.dungeon,
+        upgrades: { ...fresh.dungeon.upgrades, ...saved.dungeon?.upgrades },
+        stats: { ...fresh.dungeon.stats, ...saved.dungeon?.stats },
+        activeRun: saved.dungeon?.activeRun ?? null,
+      },
     };
   } catch {
     return fresh;

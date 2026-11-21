@@ -218,6 +218,85 @@ export class AudioEngine {
     this.tone(f * 2, now + 0.02, 0.25, 0.03);
   }
 
+  swordHit(crit: boolean): void {
+    const now = this.sfx();
+    if (now === null || !this.ctx || !this.master) return;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.noiseBuffer();
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = crit ? 2800 : 1800;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(crit ? 0.16 : 0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    source.connect(filter).connect(gain).connect(this.master);
+    source.start(now);
+    source.stop(now + 0.1);
+    this.tone(crit ? 1047 : 740, now, 0.08, crit ? 0.07 : 0.04, 'triangle');
+    if (crit) this.tone(1568, now + 0.03, 0.1, 0.06, 'triangle');
+  }
+
+  monsterAttack(): void {
+    const now = this.sfx();
+    if (now === null || !this.ctx || !this.master) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.24);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.26);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 480;
+    osc.connect(filter).connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.noiseBuffer();
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    source.connect(filter).connect(nGain).connect(this.master);
+    source.start(now);
+    source.stop(now + 0.2);
+  }
+
+  monsterWindup(): void {
+    const now = this.sfx();
+    if (now === null || !this.ctx || !this.master) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(440, now + 0.28);
+    gain.gain.setValueAtTime(0.035, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.3);
+    osc.connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  monsterDie(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    [523, 440, 349, 262].forEach((f, i) => this.tone(f, now + i * 0.08, 0.22, 0.06, 'sawtooth'));
+  }
+
+  heal(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    this.tone(659, now, 0.16, 0.05, 'triangle');
+    this.tone(988, now + 0.08, 0.22, 0.06, 'triangle');
+  }
+
+  fury(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    [440, 554, 659, 880].forEach((f, i) => this.tone(f, now + i * 0.04, 0.35, 0.06, 'triangle'));
+  }
+
   private noiseBuffer(): AudioBuffer {
     if (this.noise) return this.noise;
     const ctx = this.ctx!;

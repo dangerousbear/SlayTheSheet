@@ -41,7 +41,12 @@ Notes scroll toward a hit line on a real grand staff, with clefs, key signatures
   - *Performance:* 16 bars in tempo.
   - *Survival:* endless, and the tempo rises every 4 bars.
 - **Daily challenge:** the same seeded music for everyone that day, with a twist such as *Accidental Storm*, *Leap Day*, *Chord Rush* or *Key of the Day*. The first clear gives bonus XP.
-- **XP, levels and titles** (Note Novice → Virtuoso), plus a **day streak**, **personal bests** and **21 achievements**.
+- **XP, levels and titles** (Note Novice → Virtuoso), plus a **day streak**, **personal bests** and **24 achievements**.
+- **Dungeon of Discord (roguelike mode):** descend across 3 branching floors of battles, elites, campfires, treasure rooms, merchant shops, and floor bosses.
+  - Notes still wait for you, but each monster attacks on a live countdown timer — read fast to defeat it before it strikes!
+  - Chords, accidentals, and ledger-line notes land **Critical Hits** (×1.5 damage). Wrong notes **Enrage** the monster, boosting its next attack.
+  - Filling the **Fury** meter lets you press the sustain pedal (`Space`) for a burst strike and 10 seconds of double damage.
+  - Collect **12 relics** and healing potions during a run; earn **Crystals** after each run to buy permanent **Camp upgrades** between runs.
 - **Adaptive practice:** every note's accuracy and reading speed is tracked. Weak or unseen notes are generated more often, and the *Progress* screen shows a mastery heatmap on a piano keyboard.
 - **Learning aids:**
   - A red "ghost" note shows where the wrong note you played sits on the staff.
@@ -68,10 +73,11 @@ Choose a preset (Beginner, Easy, Medium, Hard, Virtuoso), or use **Custom** to t
 src/
   music/   theory (pitches, keys, staff positions), seeded RNG, difficulty presets, music generator
   game/    session (judging, combo, Flow, health), mastery, stages, modes, daily, rewards, achievements, profile
+  dungeon/ monsters, relics, combat engine, branching floor map & run state, camp meta-progression
   input/   Web MIDI, computer keyboard, input hub
   audio/   Web Audio piano voice and sound effects
-  render/  canvas score renderer, effects and on-screen piano; music-font glyph fitting
-  ui/      app shell and screens (home, campaign, free play, game, results, progress, settings)
+  render/  canvas score renderer, vector dungeon battle scene & monster art, on-screen piano; music-font glyph fitting
+  ui/      app shell and screens (home, dungeon, fight, campaign, free play, game, results, progress, settings)
 ```
 
 Progress is saved in `localStorage`. Notation glyphs use the [Noto Music](https://fonts.google.com/noto/specimen/Noto+Music) font (SIL Open Font License).
