@@ -119,8 +119,8 @@ export const POTION_PRICE = 25;
 export const BASE_HERO_HP = 100;
 
 const PRESET_TIMER_FACTOR: Record<string, number> = {
-  beginner: 1.3,
-  easy: 1.15,
+  beginner: 1.45,
+  easy: 1.25,
   medium: 1.0,
   hard: 0.95,
   virtuoso: 0.9,
@@ -435,17 +435,20 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
   if (run.presetId !== 'custom' && s.clefMode !== 'grand') {
     s.clefMode = 'grand';
   }
+  if (run.presetId === 'beginner' && s.bpm > 48) {
+    s.bpm = 48;
+  }
   const depth = fightDepth(run, node);
 
-  // 1. Expand treble & bass note ranges smoothly toward full ledger-line spans
-  const downSteps = Math.min(6, Math.floor(depth / 4));
+  // 1. Expand treble & bass note ranges gradually toward ledger-line spans
+  const downSteps = Math.min(6, Math.floor(depth / 5));
   const upSteps = Math.min(11, Math.floor((depth + 1) / 3));
   s.trebleRange = [Math.max(d('F3'), s.trebleRange[0] - downSteps), Math.min(d('A6'), s.trebleRange[1] + upSteps)];
   s.bassRange = [Math.max(d('A1'), s.bassRange[0] - downSteps), Math.min(d('A4'), s.bassRange[1] + upSteps)];
 
-  // 2. Introduce more sharps/flats in key signatures; favor non-C keys deeper in the run
+  // 2. Introduce more sharps/flats in key signatures gradually; favor non-C keys deeper in the run
   const baseFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
-  const extraFifths = depth >= 30 ? 4 : depth >= 22 ? 3 : depth >= 12 ? 2 : depth >= 4 ? 1 : 0;
+  const extraFifths = depth >= 30 ? 4 : depth >= 22 ? 3 : depth >= 12 ? 2 : depth >= 5 ? 1 : 0;
   if (extraFifths > 0) {
     const allKeys = keysUpTo(Math.min(7, baseFifths + extraFifths));
     if ((depth >= 12 || node.type === 'elite' || node.type === 'boss') && allKeys.length > 1) {
@@ -455,38 +458,39 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
     }
   }
 
-  // 3. Rhythm complexity (quarters -> halves/wholes -> eighths -> dotted)
-  const rhythmGain = depth >= 22 ? 3 : depth >= 10 ? 2 : depth >= 3 ? 1 : 0;
+  // 3. Stagger rhythm complexity (quarters -> halves/wholes -> eighths -> dotted)
+  const rhythmGain = depth >= 25 ? 3 : depth >= 14 ? 2 : depth >= 5 ? 1 : 0;
   s.rhythm = Math.min(3, s.rhythm + rhythmGain) as RhythmLevel;
 
   // 4. Melodic leaps
-  const leapGain = Math.floor(depth / 5) + (node.type === 'boss' || node.type === 'elite' ? 1 : 0);
+  const leapGain = Math.floor(depth / 6) + (node.type === 'boss' || node.type === 'elite' ? 1 : 0);
   s.maxLeap = Math.min(9, s.maxLeap + leapGain);
 
-  // 5. Chromatic accidentals
-  const accGain = depth * 0.006 + (node.type === 'boss' ? 0.04 : node.type === 'elite' ? 0.03 : 0);
+  // 5. Chromatic accidentals (introduce later in Act I)
+  const accGain =
+    depth >= 7 ? (depth - 5) * 0.006 + (node.type === 'boss' ? 0.04 : node.type === 'elite' ? 0.03 : 0) : 0;
   s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + accGain).toFixed(3)));
 
-  // 6. Harmonic chords (2-note chords from depth >= 5; triads later)
-  if (depth >= 5) {
+  // 6. Harmonic chords (2-note chords from depth >= 8; triads later)
+  if (depth >= 8) {
     s.maxChordSize = Math.max(s.maxChordSize, 2) as 1 | 2 | 3;
   }
   if (depth >= 24 || (depth >= 16 && run.difficulty.maxChordSize >= 2)) {
     s.maxChordSize = Math.max(s.maxChordSize, 3) as 1 | 2 | 3;
   }
-  if (s.maxChordSize > 1 && depth >= 5) {
-    const chordGain = (depth - 3) * 0.008 + (node.type === 'boss' ? 0.06 : node.type === 'elite' ? 0.04 : 0);
+  if (s.maxChordSize > 1 && depth >= 8) {
+    const chordGain = (depth - 6) * 0.008 + (node.type === 'boss' ? 0.06 : node.type === 'elite' ? 0.04 : 0);
     s.chordChance = Math.min(0.5, Number((s.chordChance + chordGain).toFixed(3)));
   }
 
-  // 7. Two-hand coordination on Grand Staff
-  if (s.clefMode === 'grand' && depth >= 6) {
-    const htGain = (depth - 4) * 0.01 + (node.type === 'boss' ? 0.06 : 0);
+  // 7. Two-hand coordination on Grand Staff (later in Act I / Act II+)
+  if (s.clefMode === 'grand' && depth >= 10) {
+    const htGain = (depth - 8) * 0.01 + (node.type === 'boss' ? 0.06 : 0);
     s.handsTogether = Math.min(0.75, Number((s.handsTogether + htGain).toFixed(3)));
   }
 
-  // 8. Tempo / scrolling pacing
-  s.bpm = Math.min(132, Math.round(s.bpm + depth * 0.8));
+  // 8. Gentle tempo climb across the spire
+  s.bpm = Math.min(126, Math.round(s.bpm + depth * 0.55));
 
   // 9. Astral Spire biome challenge aura
   if (runBiome(run).id === 'astral') {
@@ -520,11 +524,11 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
     }
   }
 
-  // 2. Monster tempo personality (BPM multiplier + flat offset)
+  // 2. Monster tempo personality (BPM multiplier + flat offset; slow brutish monsters dip down to 38 BPM)
   const scaledBpm = Math.round(s.bpm * (m.bpmMult ?? 1) + (m.bpmDelta ?? 0));
-  s.bpm = clamp(scaledBpm, 48, beginnerEarly ? 88 : 148);
+  s.bpm = clamp(scaledBpm, 38, beginnerEarly ? 76 : 142);
 
-  // 3. Harmonic chords
+  // 3. Harmonic chords (or single-note focus via chordCap)
   if (m.maxChordSize !== undefined) {
     const cap = beginnerEarly ? Math.min(2, m.maxChordSize) : m.maxChordSize;
     s.maxChordSize = Math.max(s.maxChordSize, cap) as 1 | 2 | 3;
@@ -533,18 +537,25 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
     if (s.maxChordSize < 2) s.maxChordSize = 2;
     s.chordChance = Math.min(0.65, Number(Math.max(s.chordChance, m.chordChance).toFixed(3)));
   }
+  if (m.chordCap !== undefined) {
+    s.maxChordSize = Math.min(s.maxChordSize, m.chordCap) as 1 | 2 | 3;
+    if (s.maxChordSize === 1) s.chordChance = 0;
+  }
 
   // 4. Ornamental grace notes
   if (m.graceChance !== undefined) {
-    const g = beginnerEarly ? m.graceChance * 0.75 : m.graceChance;
+    const g = beginnerEarly ? m.graceChance * 0.65 : m.graceChance;
     s.graceChance = Math.min(0.55, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
   }
 
-  // 5. Accidentals, rhythms, leaps & hand coordination
+  // 5. Accidentals, rhythms (capped +1 step above room), leaps & hand coordination
   if (m.accidentalBonus) {
-    s.accidentalChance = Math.min(0.4, Number((s.accidentalChance + m.accidentalBonus).toFixed(3)));
+    const bonus = beginnerEarly ? m.accidentalBonus * 0.75 : m.accidentalBonus;
+    s.accidentalChance = Math.min(0.4, Number((s.accidentalChance + bonus).toFixed(3)));
   }
-  if (m.minRhythm !== undefined) s.rhythm = Math.max(s.rhythm, m.minRhythm) as RhythmLevel;
+  if (m.minRhythm !== undefined) {
+    s.rhythm = Math.max(s.rhythm, Math.min(m.minRhythm, s.rhythm + 1)) as RhythmLevel;
+  }
   if (m.maxRhythm !== undefined) s.rhythm = Math.min(s.rhythm, m.maxRhythm) as RhythmLevel;
   if (m.rhythmStyle) s.rhythmStyle = m.rhythmStyle;
   if (m.leapDelta) s.maxLeap = clamp(s.maxLeap + m.leapDelta, 2, 10);

@@ -53,7 +53,7 @@ export const PRESETS: readonly DifficultyPreset[] = [
     id: 'beginner',
     name: 'Beginner',
     icon: '🌱',
-    blurb: 'Grand staff, C3–G4 five-finger positions, steps and small skips.',
+    blurb: 'Very easy start: C major, slow tempo (48 BPM), one note at a time.',
     settings: {
       clefMode: 'grand',
       trebleRange: [d('C4'), d('G4')],
@@ -65,7 +65,7 @@ export const PRESETS: readonly DifficultyPreset[] = [
       maxChordSize: 1,
       handsTogether: 0,
       rhythm: 0,
-      bpm: 60,
+      bpm: 48,
     },
   },
   {
@@ -84,7 +84,7 @@ export const PRESETS: readonly DifficultyPreset[] = [
       maxChordSize: 1,
       handsTogether: 0,
       rhythm: 1,
-      bpm: 70,
+      bpm: 60,
     },
   },
   {

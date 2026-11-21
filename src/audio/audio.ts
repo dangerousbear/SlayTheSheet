@@ -102,7 +102,7 @@ export class AudioEngine {
     const nextStyle: BgmStyle = opts.style ?? 'practice';
     const next: Required<BgmOptions> = {
       key: opts.key,
-      bpm: Math.max(40, Math.min(180, opts.bpm)),
+      bpm: Math.max(36, Math.min(180, opts.bpm)),
       style: nextStyle,
       intense: opts.intense ?? false,
     };
@@ -128,7 +128,7 @@ export class AudioEngine {
     this.bgmOptions = {
       ...this.bgmOptions,
       ...patch,
-      bpm: Math.max(40, Math.min(180, patch.bpm ?? this.bgmOptions.bpm)),
+      bpm: Math.max(36, Math.min(180, patch.bpm ?? this.bgmOptions.bpm)),
     };
   }
 

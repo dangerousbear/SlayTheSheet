@@ -98,6 +98,7 @@ export class FightController {
     };
 
     const settings = app.profile.settings;
+    const presetLeniency = run.presetId === 'beginner' ? 1.55 : run.presetId === 'easy' ? 1.35 : 1.2;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
     const keyInfo = describeKeySignature(generator.key);
@@ -106,7 +107,7 @@ export class FightController {
       {
         ...sessionConfigFor(this.spec, settings),
         leadInBeats: 4,
-        timingLeniency: settings.timingLeniency * 1.25,
+        timingLeniency: settings.timingLeniency * presetLeniency,
       },
       generator,
     );

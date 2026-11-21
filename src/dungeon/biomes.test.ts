@@ -457,14 +457,45 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     const dGrand = fightDifficulty(easyRun, { ...row0Node, row: 6, type: 'elite' });
     expect(dGrand.handsTogether).toBeGreaterThan(presetById('easy').settings.handsTogether);
 
-    // monsterFightDifficulty layers monster musical personalities on top of room difficulty
+    // Base Beginner Act I Row 0: C major, very slow (48 BPM), single quarter notes only
+    run.floor = 0;
+    expect(d0.bpm).toBe(48);
+    expect(d0.keys).toEqual(['C']);
+    expect(d0.rhythm).toBe(0);
+    expect(d0.maxChordSize).toBe(1);
+    expect(d0.chordChance).toBe(0);
+
+    // Tempo monster (Skeletal Drummer): faster single notes, stays in C major on Row 0 without eighths spike
+    const dDrummer = monsterFightDifficulty(run, row0Node, monsterById('skeletal-drummer'));
+    expect(dDrummer.keys).toEqual(['C']);
+    expect(dDrummer.bpm).toBeGreaterThan(d0.bpm);
+    expect(dDrummer.maxChordSize).toBe(1);
+    expect(dDrummer.chordChance).toBe(0);
+    expect(dDrummer.rhythm).toBe(0);
+
+    // Brutish chord monster (Crypt Bass Toad): slower tempo in exchange for 2-note bass chords
+    const dToad = monsterFightDifficulty(run, row0Node, monsterById('crypt-toad'));
+    expect(dToad.keys).toEqual(['C']);
+    expect(dToad.bpm).toBeLessThan(d0.bpm);
+    expect(dToad.maxChordSize).toBe(2);
+    expect(dToad.chordChance).toBeGreaterThan(0);
+    expect(dToad.handBias).toBe('bass');
+
+    // Flat-key monster (Flat Bat): shifts key signature to F major, stays single-note without grace notes
     const dFlatBat = monsterFightDifficulty(run, row0Node, monsterById('flat-bat'));
     expect(dFlatBat.keys.some((k) => k === 'F')).toBe(true);
-    expect(dFlatBat.bpm).toBeGreaterThan(d0.bpm);
-    expect(dFlatBat.graceChance).toBeGreaterThan(0);
+    expect(dFlatBat.maxChordSize).toBe(1);
+    expect(dFlatBat.graceChance ?? 0).toBe(0);
     expect(dFlatBat.handBias).toBe('treble');
 
-    // Obsidian Golem slows tempo, forces bass heavy triads, and still respects keyboardRange
+    // Grace-note monster (Trill Jester): calm tempo, grace notes enabled, stays single-note
+    const dJester = monsterFightDifficulty(run, row0Node, monsterById('trill-imp'));
+    expect(dJester.keys).toEqual(['C']);
+    expect(dJester.bpm).toBeLessThanOrEqual(d0.bpm);
+    expect(dJester.graceChance).toBeGreaterThan(0);
+    expect(dJester.maxChordSize).toBe(1);
+
+    // Act 3 Obsidian Golem: slows tempo cleanly, uses 3-note bass chords, and respects 61-key clamp
     run.floor = 2;
     run.difficulty.keyboardRange = [36, 96];
     const dGolem = monsterFightDifficulty(run, midAct2Node, monsterById('obsidian-golem'));
@@ -475,10 +506,13 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     expect(dGolem.handBias).toBe('bass');
     expect(dGolem.keyboardRange).toEqual([36, 96]);
 
-    // Grand Metronome carries tempoRamp and strict march rhythmStyle
+    // Grand Metronome carries tempoRamp, brisk single notes, and strict march rhythmStyle
     const metronome = monsterById('grand-metronome');
     expect(metronome.music?.tempoRamp).toBe(true);
-    expect(monsterFightDifficulty(run, bossAct1Node, metronome).rhythmStyle).toBe('march');
+    const dMetronome = monsterFightDifficulty(run, bossAct1Node, metronome);
+    expect(dMetronome.rhythmStyle).toBe('march');
+    expect(dMetronome.maxChordSize).toBe(1);
+    expect(dMetronome.chordChance).toBe(0);
   });
 });
 
