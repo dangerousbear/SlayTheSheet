@@ -679,10 +679,12 @@ function renderCamp(app: App): void {
 
   const descend = () => {
     const preset = presetById(meta.presetId);
+    const baseSettings = cloneSettings(preset.settings);
+    baseSettings.keyboardRange = app.effectiveKeyboardRange();
     meta.activeRun = createRun(
       randomSeed(),
       preset.id,
-      cloneSettings(preset.settings),
+      baseSettings,
       meta,
       Date.now(),
       computeResonance(app.profile),
@@ -792,6 +794,7 @@ function nodeDetail(run: RunState, node: MapNode): { title: string; detail: stri
 }
 
 function renderActiveRun(app: App, run: RunState): void {
+  run.difficulty.keyboardRange = app.effectiveKeyboardRange();
   const biome = runBiome(run);
   const boss = runBoss(run);
   const hero = run.hero;

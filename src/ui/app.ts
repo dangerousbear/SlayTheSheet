@@ -9,6 +9,12 @@ import type { SessionSummary } from '../game/summary';
 import { ComputerKeyboard } from '../input/keyboard';
 import { type InputSource, InputHub } from '../input/inputHub';
 import { MidiManager } from '../input/midi';
+import {
+  type ResolvedKeyboardRange,
+  clampDifficultyToKeyboard,
+  detectKeyboardPreset,
+  resolveKeyboardRange,
+} from '../music/keyboardRange';
 import { renderCampaign } from './campaign';
 import { renderDungeon } from './dungeon';
 import { FightController } from './fight';
@@ -102,7 +108,11 @@ export class App {
     this.teardown();
     this.audio.unlock();
     document.body.classList.add('playing');
-    this.game = new GameController(this, spec, this.screen);
+    const boundedSpec: GameSpec = {
+      ...spec,
+      difficulty: clampDifficultyToKeyboard(spec.difficulty, this.effectiveKeyboardRange()),
+    };
+    this.game = new GameController(this, boundedSpec, this.screen);
   }
 
   startFight(nodeId: string): void {
@@ -193,11 +203,33 @@ export class App {
     }, 3800);
   }
 
+  effectiveKeyboardInfo(): ResolvedKeyboardRange {
+    return resolveKeyboardRange(
+      this.profile.settings.keyboardSizing,
+      this.profile.settings.keyboardRange,
+      this.midi.devices,
+    );
+  }
+
+  effectiveKeyboardRange(): [number, number] {
+    return this.effectiveKeyboardInfo().range;
+  }
+
   private onMidiChange(): void {
     const current = new Set(this.midi.devices);
-    for (const name of current) if (!this.knownDevices.has(name)) this.toast('🎹', 'MIDI keyboard connected', name);
+    const detected = this.profile.settings.keyboardSizing === 'auto' ? detectKeyboardPreset(this.midi.devices) : null;
+    if (detected) {
+      this.profile.settings.keyboardRange = [...detected.range] as [number, number];
+    }
+    for (const name of current) {
+      if (!this.knownDevices.has(name)) {
+        const detail = detected ? `${name} · ${detected.name}` : name;
+        this.toast('🎹', 'MIDI keyboard connected', detail);
+      }
+    }
     this.knownDevices = current;
     this.renderHeader();
+    if (this.screen.querySelector('[data-kb-info]')) this.show('settings');
   }
 
   midiSummary(): { state: string; text: string } {
@@ -218,11 +250,12 @@ export class App {
   renderHeader(): void {
     const level = levelFromXp(this.profile.xp);
     const midi = this.midiSummary();
+    const kb = this.effectiveKeyboardInfo();
     const streak = this.profile.streak;
     this.header.innerHTML = `
       <button class="brand" data-home>🎹 <span>Sight<b>Reader</b></span></button>
       <div class="topbar-right">
-        <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
+        <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Active range: ${esc(kb.label)} · Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
         <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
         <div class="level-badge" title="${level.into} / ${level.needed} XP">
           <span class="lvl">${level.level}</span>

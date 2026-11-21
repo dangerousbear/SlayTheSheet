@@ -80,6 +80,7 @@ export class FightController {
 
     const def = monsterById(node.monsterId);
     const biome = runBiome(run);
+    run.difficulty.keyboardRange = app.effectiveKeyboardRange();
     this.spec = {
       kind: 'dungeon',
       title: `Act ${run.floor + 1} · ${def.name}`,

@@ -6,6 +6,7 @@ import {
   cloneSettings,
   difficultyRating,
 } from '../music/difficulty';
+import { clampDifficultyToKeyboard } from '../music/keyboardRange';
 import { type Rng, createRng } from '../music/rng';
 import { d, keyByName, keysUpTo, pitchFromDiatonic, pitchLabel } from '../music/theory';
 import { type HeroClassId, heroClassById } from './classes';
@@ -489,7 +490,7 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
     s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + 0.05).toFixed(3)));
     s.maxLeap = Math.min(9, s.maxLeap + 1);
   }
-  return s;
+  return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
 }
 
 export function describeFightMusic(s: DifficultySettings): { rating: number; summary: string } {

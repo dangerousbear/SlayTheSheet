@@ -28,6 +28,8 @@ export interface DifficultySettings {
   rhythm: RhythmLevel;
   /** Tempo used by tempo modes, and scroll speed in wait modes. */
   bpm: number;
+  /** Optional physical MIDI key bounds [minMidi, maxMidi] (e.g. [36, 96] for 61 keys). */
+  keyboardRange?: [number, number];
 }
 
 export interface DifficultyPreset {
@@ -148,6 +150,7 @@ export function cloneSettings(settings: DifficultySettings): DifficultySettings 
     trebleRange: [...settings.trebleRange],
     bassRange: [...settings.bassRange],
     keys: [...settings.keys],
+    ...(settings.keyboardRange ? { keyboardRange: [...settings.keyboardRange] as [number, number] } : {}),
   };
 }
 

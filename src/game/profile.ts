@@ -1,5 +1,6 @@
 import { type DungeonProfile, createDungeonProfile } from '../dungeon/meta';
 import { type DifficultySettings, cloneSettings } from '../music/difficulty';
+import { DEFAULT_KEYBOARD_RANGE, type KeyboardSizeId, normalizeKeyboardRange } from '../music/keyboardRange';
 import type { NoteStats } from './mastery';
 
 export interface Settings {
@@ -13,6 +14,8 @@ export interface Settings {
   /** Highlight the right key on the on-screen piano after a mistake. */
   keyHints: boolean;
   acceptAnyOctave: boolean;
+  keyboardSizing: KeyboardSizeId;
+  keyboardRange: [number, number];
   timingLeniency: number;
   showPiano: boolean;
   /** Horizontal spacing of the scrolling music. */
@@ -50,6 +53,8 @@ export const DEFAULT_SETTINGS: Settings = {
   noteNames: 'mistakes',
   keyHints: true,
   acceptAnyOctave: false,
+  keyboardSizing: 'auto',
+  keyboardRange: [...DEFAULT_KEYBOARD_RANGE] as [number, number],
   timingLeniency: 1,
   showPiano: true,
   zoom: 1,
@@ -99,7 +104,14 @@ export function loadProfile(storage: KeyValueStorage): Profile {
         ...saved.freePlay,
         custom: saved.freePlay?.custom ? cloneSettings(saved.freePlay.custom) : null,
       },
-      settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+      settings: {
+        ...DEFAULT_SETTINGS,
+        ...saved.settings,
+        keyboardSizing: saved.settings?.keyboardSizing ?? DEFAULT_SETTINGS.keyboardSizing,
+        keyboardRange: saved.settings?.keyboardRange
+          ? normalizeKeyboardRange(saved.settings.keyboardRange)
+          : ([...DEFAULT_SETTINGS.keyboardRange] as [number, number]),
+      },
       dungeon: {
         ...fresh.dungeon,
         ...saved.dungeon,

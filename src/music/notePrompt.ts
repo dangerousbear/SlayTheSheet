@@ -47,6 +47,7 @@ export function pickPromptNotes(
   if (count <= 0) return [];
   const acceptAnyOctave = opts.acceptAnyOctave ?? false;
   const weakness = opts.weakness;
+  const [minMidi, maxMidi] = difficulty.keyboardRange ?? [21, 108];
   const clefs: Clef[] = difficulty.clefMode === 'grand' ? ['treble', 'bass'] : [difficulty.clefMode];
   const key = keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
 
@@ -61,10 +62,15 @@ export function pickPromptNotes(
       let pitch = base;
       if (rng.chance(difficulty.accidentalChance)) {
         const inKey = keyAlter(key, base.step);
-        const options = ([-1, 0, 1] as Alter[]).filter((a) => a !== inKey && !isRareSpelling(base.step, a));
+        const options = ([-1, 0, 1] as Alter[]).filter((a) => {
+          if (a === inKey || isRareSpelling(base.step, a)) return false;
+          const m = pitchToMidi({ ...base, alter: a });
+          return m >= minMidi && m <= maxMidi;
+        });
         if (options.length) pitch = { ...base, alter: rng.pick(options) };
       }
       const midi = pitchToMidi(pitch);
+      if (midi < minMidi || midi > maxMidi) continue;
       const dk = dedupKey(midi);
       if (seen.has(dk)) continue;
       seen.add(dk);
@@ -95,7 +101,7 @@ export function pickPromptNotes(
         if (picked.length >= count) break;
         const pitch = pitchFromDiatonic(diatonic);
         const midi = pitchToMidi(pitch);
-        if (midi < 21 || midi > 108) continue;
+        if (midi < minMidi || midi > maxMidi) continue;
         const dk = dedupKey(midi);
         if (seen.has(dk)) continue;
         seen.add(dk);
@@ -107,7 +113,7 @@ export function pickPromptNotes(
   // Last-resort chromatic expansion (e.g., acceptAnyOctave with >7 choices).
   if (picked.length < count) {
     const firstClef = clefs[0];
-    for (let midi = 60; picked.length < count && midi <= 84; midi++) {
+    for (let midi = Math.max(21, minMidi); picked.length < count && midi <= Math.min(108, maxMidi); midi++) {
       const dk = dedupKey(midi);
       if (seen.has(dk)) continue;
       seen.add(dk);

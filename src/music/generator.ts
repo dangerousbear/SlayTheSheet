@@ -120,8 +120,29 @@ export class MusicGenerator implements MusicSource {
     return [this.rng.chance(0.5) ? 'treble' : 'bass'];
   }
 
+  private get midiBounds(): [number, number] {
+    return this.settings.keyboardRange ?? [21, 108];
+  }
+
   private range(clef: Clef): [number, number] {
-    return clef === 'treble' ? this.settings.trebleRange : this.settings.bassRange;
+    const [rawLo, rawHi] = clef === 'treble' ? this.settings.trebleRange : this.settings.bassRange;
+    if (!this.settings.keyboardRange) return [rawLo, rawHi];
+    const [minMidi, maxMidi] = this.midiBounds;
+    const valid: number[] = [];
+    for (let i = 0; i <= 63; i++) {
+      const m = pitchToMidi(pitchInKey(this.key, i));
+      if (m >= minMidi && m <= maxMidi) valid.push(i);
+    }
+    if (valid.length === 0) return [rawLo, rawHi];
+    const minD = valid[0];
+    const maxD = valid[valid.length - 1];
+    let lo = Math.max(minD, Math.min(maxD, rawLo));
+    let hi = Math.min(maxD, Math.max(minD, rawHi));
+    if (hi - lo < 4 && maxD - minD >= 4) {
+      hi = Math.min(maxD, lo + 4);
+      lo = Math.max(minD, hi - 4);
+    }
+    return [lo, hi];
   }
 
   private generateNotes(): StaffNote[] {
@@ -156,6 +177,7 @@ export class MusicGenerator implements MusicSource {
 
   private nextMelodyDiatonic(clef: Clef): number {
     const [lo, hi] = this.range(clef);
+    const [minMidi, maxMidi] = this.midiBounds;
     const last = this.last[clef];
     const center = (lo + hi) / 2;
     const halfSpan = Math.max(1, (hi - lo) / 2);
@@ -164,6 +186,8 @@ export class MusicGenerator implements MusicSource {
     const candidates: number[] = [];
     const weights: number[] = [];
     for (let index = lo; index <= hi; index++) {
+      const midi = pitchToMidi(pitchInKey(this.key, index));
+      if (midi < minMidi || midi > maxMidi) continue;
       let weight = 1;
       if (last !== null) {
         const interval = Math.abs(index - last);
@@ -172,19 +196,39 @@ export class MusicGenerator implements MusicSource {
       }
       const edge = Math.abs(index - center) / halfSpan;
       weight *= 1.2 - 0.6 * edge * edge;
-      weight *= 1 + 2.5 * clamp01(this.weakness(pitchToMidi(pitchInKey(this.key, index))));
+      weight *= 1 + 2.5 * clamp01(this.weakness(midi));
       candidates.push(index);
       weights.push(weight);
     }
-    if (candidates.length === 0) return Math.round(Math.min(hi, Math.max(lo, last ?? center)));
+    if (candidates.length === 0) {
+      const target = last ?? center;
+      let best = Math.round(Math.min(hi, Math.max(lo, target)));
+      let bestDist = Infinity;
+      for (let index = lo; index <= hi; index++) {
+        const midi = pitchToMidi(pitchInKey(this.key, index));
+        if (midi < minMidi || midi > maxMidi) continue;
+        const dist = Math.abs(index - target);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = index;
+        }
+      }
+      return best;
+    }
     return this.rng.weighted(candidates, weights);
   }
 
   private chromaticAlter(index: number): Alter | null {
     if (!this.rng.chance(this.settings.accidentalChance)) return null;
+    const [minMidi, maxMidi] = this.midiBounds;
     const step = pitchFromDiatonic(index).step;
     const inKey = keyAlter(this.key, step);
-    const options = ([-1, 0, 1] as Alter[]).filter((a) => a !== inKey && !isRareSpelling(step, a));
+    const base = pitchInKey(this.key, index);
+    const options = ([-1, 0, 1] as Alter[]).filter((a) => {
+      if (a === inKey || isRareSpelling(step, a)) return false;
+      const midi = pitchToMidi({ ...base, alter: a });
+      return midi >= minMidi && midi <= maxMidi;
+    });
     return options.length ? this.rng.pick(options) : null;
   }
 
@@ -194,10 +238,13 @@ export class MusicGenerator implements MusicSource {
     const shapes = size === 2 ? [[2], [3], [4], [5], [7]] : [[2, 4], [2, 5], [3, 5]];
     const direction = clef === 'treble' ? -1 : 1;
     const [lo, hi] = this.range(clef);
+    const [minMidi, maxMidi] = this.midiBounds;
     const valid = shapes.filter((shape) =>
       shape.every((i) => {
         const index = melody + direction * i;
-        return index >= lo - 2 && index <= hi + 2;
+        if (index < lo - 2 || index > hi + 2) return false;
+        const midi = pitchToMidi(pitchInKey(this.key, index));
+        return midi >= minMidi && midi <= maxMidi;
       }),
     );
     if (valid.length === 0) return [melody];

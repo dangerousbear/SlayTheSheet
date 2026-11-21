@@ -129,6 +129,7 @@ type BeamRole = { role: 'none' | 'flag' } | { role: 'first' | 'second'; partner:
 
 /** Keyboard range to draw: covers the difficulty's notes, at least three octaves, whole octaves from C. */
 export function pianoRangeFor(settings: DifficultySettings): [number, number] {
+  const [minMidi, maxMidi] = settings.keyboardRange ?? [21, 108];
   const ranges =
     settings.clefMode === 'grand'
       ? [settings.trebleRange, settings.bassRange]
@@ -136,14 +137,15 @@ export function pianoRangeFor(settings: DifficultySettings): [number, number] {
   const lowest = Math.min(...ranges.map((r) => pitchToMidi(pitchFromDiatonic(r[0])))) - 1;
   const highest = Math.max(...ranges.map((r) => pitchToMidi(pitchFromDiatonic(r[1])))) + 1;
   const center = (lowest + highest) / 2;
-  let low = Math.floor(lowest / 12) * 12;
-  let high = Math.ceil(highest / 12) * 12;
+  let low = Math.max(minMidi, Math.floor(lowest / 12) * 12);
+  let high = Math.min(maxMidi, Math.ceil(highest / 12) * 12);
   // Grow on whichever side keeps the music closest to the middle of the keyboard.
-  while (high - low < 36) {
-    if (center - low < high - center) low -= 12;
-    else high += 12;
+  while (high - low < 36 && (low > minMidi || high < maxMidi)) {
+    if (low > minMidi && (center - low < high - center || high >= maxMidi)) low = Math.max(minMidi, low - 12);
+    else if (high < maxMidi) high = Math.min(maxMidi, high + 12);
+    else break;
   }
-  return [Math.max(21, low), Math.min(108, high)];
+  return [Math.max(minMidi, low), Math.min(maxMidi, high)];
 }
 
 function clamp(value: number, min: number, max: number): number {
