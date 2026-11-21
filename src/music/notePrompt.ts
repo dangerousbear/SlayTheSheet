@@ -9,7 +9,6 @@ import {
   type Pitch,
   keyAlter,
   keyByName,
-  pitchFromDiatonic,
   pitchInKey,
   pitchToMidi,
 } from './theory';
@@ -25,6 +24,7 @@ export interface PickPromptOptions {
   acceptAnyOctave?: boolean;
   weakness?: WeaknessFn;
   key?: KeySignature;
+  accidentalChance?: number;
 }
 
 function mod12(midi: number): number {
@@ -50,36 +50,35 @@ export function pickPromptNotes(
   const acceptAnyOctave = opts.acceptAnyOctave ?? false;
   const weakness = opts.weakness;
   const [minMidi, maxMidi] = difficulty.keyboardRange ?? [21, 108];
-  const clefs: Clef[] = difficulty.clefMode === 'grand' ? ['treble', 'bass'] : [difficulty.clefMode];
+  const clef: Clef = 'treble';
+  const [lo, hi] = difficulty.trebleRange;
+  const accidentalChance = clamp01(opts.accidentalChance ?? difficulty.accidentalChance);
   const key = opts.key ?? keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
 
   const dedupKey = (midi: number) => (acceptAnyOctave ? mod12(midi) : midi);
   const seen = new Set<number>();
   const pool: { prompt: NotePrompt; weight: number }[] = [];
 
-  for (const clef of clefs) {
-    const [lo, hi] = clef === 'treble' ? difficulty.trebleRange : difficulty.bassRange;
-    for (let diatonic = lo; diatonic <= hi; diatonic++) {
-      const base = pitchInKey(key, diatonic);
-      let pitch = base;
-      if (rng.chance(difficulty.accidentalChance)) {
-        const inKey = keyAlter(key, base.step);
-        const options = ([-1, 0, 1] as Alter[]).filter((a) => {
-          if (a === inKey || isRareSpelling(base.step, a)) return false;
-          const m = pitchToMidi({ ...base, alter: a });
-          return m >= minMidi && m <= maxMidi;
-        });
-        if (options.length) pitch = { ...base, alter: rng.pick(options) };
-      }
-      const midi = pitchToMidi(pitch);
-      if (midi < minMidi || midi > maxMidi) continue;
-      const dk = dedupKey(midi);
-      if (seen.has(dk)) continue;
-      seen.add(dk);
-      const accidental: Alter | null = pitch.alter !== 0 ? pitch.alter : null;
-      const weight = 1 + (weakness ? 2 * clamp01(weakness(midi)) : 0);
-      pool.push({ prompt: { pitch, midi, clef, accidental }, weight });
+  for (let diatonic = lo; diatonic <= hi; diatonic++) {
+    const base = pitchInKey(key, diatonic);
+    let pitch = base;
+    if (rng.chance(accidentalChance)) {
+      const inKey = keyAlter(key, base.step);
+      const options = ([-1, 0, 1] as Alter[]).filter((a) => {
+        if (a === inKey || isRareSpelling(base.step, a)) return false;
+        const m = pitchToMidi({ ...base, alter: a });
+        return m >= minMidi && m <= maxMidi;
+      });
+      if (options.length) pitch = { ...base, alter: rng.pick(options) };
     }
+    const midi = pitchToMidi(pitch);
+    if (midi < minMidi || midi > maxMidi) continue;
+    const dk = dedupKey(midi);
+    if (seen.has(dk)) continue;
+    seen.add(dk);
+    const accidental: Alter | null = pitch.alter !== 0 ? pitch.alter : null;
+    const weight = 1 + (weakness ? 2 * clamp01(weakness(midi)) : 0);
+    pool.push({ prompt: { pitch, midi, clef, accidental }, weight });
   }
 
   const picked: NotePrompt[] = [];
@@ -94,40 +93,57 @@ export function pickPromptNotes(
     remaining.splice(idx, 1);
   }
 
-  // Fallback for very small custom ranges: expand diatonically outward from the first clef's range.
+  // Fill from non-rare chromatic accidentals inside the treble range before adding ledger lines.
   if (picked.length < count) {
-    const firstClef = clefs[0];
-    const [lo, hi] = firstClef === 'treble' ? difficulty.trebleRange : difficulty.bassRange;
-    for (let step = 1; picked.length < count && step <= 28; step++) {
-      for (const diatonic of [hi + step, lo - step]) {
-        if (picked.length >= count) break;
-        const pitch = pitchFromDiatonic(diatonic);
+    const extraChromatic: NotePrompt[] = [];
+    for (let diatonic = lo; diatonic <= hi; diatonic++) {
+      const base = pitchInKey(key, diatonic);
+      for (const alter of [-1, 0, 1] as Alter[]) {
+        if (isRareSpelling(base.step, alter)) continue;
+        const pitch: Pitch = { ...base, alter };
         const midi = pitchToMidi(pitch);
         if (midi < minMidi || midi > maxMidi) continue;
         const dk = dedupKey(midi);
         if (seen.has(dk)) continue;
         seen.add(dk);
-        picked.push({ pitch, midi, clef: firstClef, accidental: null });
+        extraChromatic.push({ pitch, midi, clef, accidental: alter !== 0 ? alter : null });
+      }
+    }
+    while (picked.length < count && extraChromatic.length > 0) {
+      const idx = rng.int(0, extraChromatic.length - 1);
+      picked.push(extraChromatic.splice(idx, 1)[0]);
+    }
+  }
+
+  // Fallback for small custom ranges: expand diatonically outward on treble staff.
+  if (picked.length < count) {
+    for (let step = 1; picked.length < count && step <= 28; step++) {
+      for (const diatonic of [hi + step, lo - step]) {
+        if (picked.length >= count) break;
+        const pitch = pitchInKey(key, diatonic);
+        const midi = pitchToMidi(pitch);
+        if (midi < minMidi || midi > maxMidi) continue;
+        const dk = dedupKey(midi);
+        if (seen.has(dk)) continue;
+        seen.add(dk);
+        picked.push({ pitch, midi, clef, accidental: pitch.alter !== 0 ? pitch.alter : null });
       }
     }
   }
 
   // Last-resort chromatic expansion (e.g., acceptAnyOctave with >7 choices).
   if (picked.length < count) {
-    const firstClef = clefs[0];
     for (let midi = Math.max(21, minMidi); picked.length < count && midi <= Math.min(108, maxMidi); midi++) {
       const dk = dedupKey(midi);
       if (seen.has(dk)) continue;
       seen.add(dk);
-      const pitch = pitchFromDiatonic(Math.floor(midi / 12) * 7);
       // Map pitch class cleanly
       const pcs: [number, Alter][] = [
         [0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [3, 0], [3, 1], [4, 0], [4, 1], [5, 0], [5, 1], [6, 0],
       ];
       const [s, a] = pcs[mod12(midi)];
       const p: Pitch = { step: s, alter: a, octave: Math.floor(midi / 12) - 1 };
-      void pitch;
-      picked.push({ pitch: p, midi, clef: firstClef, accidental: a !== 0 ? a : null });
+      picked.push({ pitch: p, midi, clef, accidental: a !== 0 ? a : null });
     }
   }
 

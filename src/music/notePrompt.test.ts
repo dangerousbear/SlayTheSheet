@@ -39,6 +39,25 @@ describe('pickPromptNotes', () => {
     expect(fSharp!.pitch.alter).toBe(1);
     expect(fSharp!.accidental).toBe(1);
   });
+
+  it('always uses the treble (G) clef for menu prompts even on grand or bass difficulty settings, with optional accidentals', () => {
+    const grand = presetById('hard').settings;
+    expect(grand.clefMode).toBe('grand');
+    for (const p of pickPromptNotes(grand, 6, createRng(17))) {
+      expect(p.clef).toBe('treble');
+    }
+
+    const bassOnly = { ...presetById('easy').settings, clefMode: 'bass' as const };
+    for (const p of pickPromptNotes(bassOnly, 5, createRng(19))) {
+      expect(p.clef).toBe('treble');
+    }
+
+    const beginner = presetById('beginner').settings;
+    const withAcc = pickPromptNotes(beginner, 5, createRng(23), { accidentalChance: 0.35 });
+    expect(withAcc).toHaveLength(5);
+    expect(withAcc.every((p) => p.clef === 'treble')).toBe(true);
+    expect(withAcc.some((p) => p.accidental !== null)).toBe(true);
+  });
 });
 
 describe('NoteChoiceController', () => {

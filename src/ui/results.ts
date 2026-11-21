@@ -172,6 +172,7 @@ export function renderResults(app: App, spec: GameSpec, summary: SessionSummary,
   const count = canNext ? 3 : 2;
   const prompts = pickPromptNotes(spec.difficulty, count, createRng(randomSeed()), {
     acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    accidentalChance: Math.max(spec.difficulty.accidentalChance, 0.25),
   });
   const promptMap = new Map<string, NotePrompt>([
     ['menu', prompts[0]],

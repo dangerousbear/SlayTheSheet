@@ -206,6 +206,7 @@ export class GameController {
   private mountPauseChoices(): void {
     const prompts = pickPromptNotes(this.spec.difficulty, 3, createRng(randomSeed()), {
       acceptAnyOctave: this.app.profile.settings.acceptAnyOctave,
+      accidentalChance: Math.max(this.spec.difficulty.accidentalChance, 0.25),
     });
     const promptMap = new Map<string, NotePrompt>([
       ['resume', prompts[0]],

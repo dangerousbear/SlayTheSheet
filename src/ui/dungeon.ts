@@ -162,6 +162,7 @@ function mountNoteChoices(
     acceptAnyOctave: app.profile.settings.acceptAnyOctave,
     weakness: (midi) => noteWeakness(app.profile.noteStats, midi),
     key,
+    accidentalChance: Math.max(difficulty.accidentalChance, 0.25),
   });
   const promptMap = new Map<string, NotePrompt>();
   const choices: NoteChoice[] = entries.map((entry, idx) => {
