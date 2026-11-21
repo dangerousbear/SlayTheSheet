@@ -18,8 +18,11 @@ import { FLOW_DURATION_MS, FLOW_MAX, GameSession, type SessionEvent } from '../g
 import { summarizeSession } from '../game/summary';
 import { KEYBOARD_HELP } from '../input/keyboard';
 import { MusicGenerator } from '../music/generator';
+import { NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
+import { midiLabel } from '../music/theory';
 import { BattleRenderer } from '../render/battle';
+import { hydrateMiniStaves } from '../render/miniStaff';
 import { GameRenderer, type RenderOptions, pianoRangeFor } from '../render/renderer';
 import type { App } from './app';
 import { $, esc } from './html';
@@ -53,6 +56,7 @@ export class FightController {
   private lastMultiplier = 1;
   private finishing = false;
   private destroyed = false;
+  private pauseChoices: NoteChoiceController | null = null;
 
   constructor(
     private readonly app: App,
@@ -102,8 +106,15 @@ export class FightController {
           <div class="panel">
             <h2>Paused</h2>
             <p class="muted">${esc(def.name)} — "${esc(def.taunt)}"</p>
-            <button class="btn primary" data-resume>▶ Resume</button>
-            <button class="btn" data-flee>🏃 Flee to map</button>
+            <button class="btn primary note-btn" data-resume>
+              <span>▶ Resume</span>
+              <canvas class="mini-staff" width="96" height="64" data-mini-staff="resume"></canvas>
+            </button>
+            <button class="btn note-btn" data-flee>
+              <span>🏃 Flee to map</span>
+              <canvas class="mini-staff" width="96" height="64" data-mini-staff="flee"></canvas>
+            </button>
+            <div class="midi-feedback muted" data-pause-feedback>Play a note or press pedal to resume.</div>
             <p class="muted" style="font-size:12px;margin:6px 0 0">${esc(KEYBOARD_HELP)}</p>
           </div>
         </div>
@@ -189,6 +200,8 @@ export class FightController {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.pauseChoices?.destroy();
+    this.pauseChoices = null;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.endTimer);
     window.removeEventListener('blur', this.onBlur);
@@ -215,7 +228,54 @@ export class FightController {
     if (this.combat.outcome !== null) return;
     this.paused = !this.paused;
     this.el.pause.classList.toggle('hidden', !this.paused);
-    if (this.paused) this.app.hub.releaseAll();
+    this.pauseChoices?.destroy();
+    this.pauseChoices = null;
+    if (this.paused) {
+      this.app.hub.releaseAll();
+      this.mountPauseChoices();
+    }
+  }
+
+  private mountPauseChoices(): void {
+    const prompts = pickPromptNotes(this.spec.difficulty, 2, createRng(randomSeed()), {
+      acceptAnyOctave: this.app.profile.settings.acceptAnyOctave,
+    });
+    const promptMap = new Map<string, NotePrompt>([
+      ['resume', prompts[0]],
+      ['flee', prompts[1]],
+    ]);
+    let revealedLabels = this.app.profile.settings.noteNames === 'always';
+    hydrateMiniStaves(this.el.pause, promptMap, { showLabel: revealedLabels });
+    const fb = this.el.pause.querySelector<HTMLElement>('[data-pause-feedback]');
+    if (fb) fb.textContent = 'Play a note or press pedal to resume.';
+
+    this.pauseChoices = new NoteChoiceController(
+      this.app.hub,
+      [
+        { id: 'resume', prompt: prompts[0], onSelect: () => this.togglePause() },
+        {
+          id: 'flee',
+          prompt: prompts[1],
+          onSelect: () => {
+            this.app.save();
+            this.app.show('dungeon');
+          },
+        },
+      ],
+      {
+        acceptAnyOctave: this.app.profile.settings.acceptAnyOctave,
+        graceMs: 300,
+        onPedal: () => this.togglePause(),
+        onWrong: (midi) => {
+          this.app.audio.wrong();
+          if (this.app.profile.settings.noteNames === 'mistakes' && !revealedLabels) {
+            revealedLabels = true;
+            hydrateMiniStaves(this.el.pause, promptMap, { showLabel: true });
+          }
+          if (fb) fb.textContent = `Played ${midiLabel(midi)} — play one of the pause notes`;
+        },
+      },
+    );
   }
 
   private readonly frame = (now: number): void => {

@@ -3,7 +3,10 @@ import type { GameSpec } from '../game/modes';
 import { type RewardReport, metricFor } from '../game/rewards';
 import { isStageUnlocked, nextStage } from '../game/stages';
 import type { SessionSummary } from '../game/summary';
+import { NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
+import { createRng, randomSeed } from '../music/rng';
 import { midiLabel } from '../music/theory';
+import { hydrateMiniStaves } from '../render/miniStaff';
 import type { App } from './app';
 import { stageSpec } from './campaign';
 import { $, esc, formatTime, percent } from './html';
@@ -117,11 +120,24 @@ export function renderResults(app: App, spec: GameSpec, summary: SessionSummary,
       }
 
       <section class="result-actions">
-        <button class="btn big" data-menu>☰ Menu</button>
-        <button class="btn ${canNext ? '' : 'primary '}big" data-retry>↻ ${spec.kind === 'daily' ? 'Try again' : 'Play again'}</button>
-        ${canNext ? `<button class="btn primary big" data-next>Next stage ▶</button>` : ''}
+        <button class="btn big note-btn" data-menu>
+          <span>☰ Menu</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="menu"></canvas>
+        </button>
+        <button class="btn ${canNext ? '' : 'primary '}big note-btn" data-retry>
+          <span>↻ ${spec.kind === 'daily' ? 'Try again' : 'Play again'}</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="retry"></canvas>
+        </button>
+        ${
+          canNext
+            ? `<button class="btn primary big note-btn" data-next>
+                <span>Next stage ▶</span>
+                <canvas class="mini-staff" width="96" height="64" data-mini-staff="next"></canvas>
+              </button>`
+            : ''
+        }
       </section>
-      <p class="muted" style="text-align:center;font-size:13px">Tip: press the sustain pedal to ${canNext ? 'go to the next stage' : 'play again'}.</p>
+      <p class="midi-feedback muted" data-midi-feedback style="text-align:center;font-size:13px">Play a note or press the sustain pedal to ${canNext ? 'go to the next stage' : 'play again'}.</p>
     </div>`;
 
   // Count the score up, pop the stars, then fill the XP bar.
@@ -148,18 +164,48 @@ export function renderResults(app: App, spec: GameSpec, summary: SessionSummary,
 
   const retry = () => app.startGame(spec);
   const goNext = () => next && app.startGame(stageSpec(next));
-  $(app.screen, '[data-menu]').addEventListener('click', () =>
-    app.show(spec.kind === 'campaign' ? 'campaign' : spec.kind === 'free' ? 'free' : 'home'),
-  );
+  const goMenu = () => app.show(spec.kind === 'campaign' ? 'campaign' : spec.kind === 'free' ? 'free' : spec.kind === 'dungeon' ? 'dungeon' : 'home');
+  $(app.screen, '[data-menu]').addEventListener('click', goMenu);
   $(app.screen, '[data-retry]').addEventListener('click', retry);
   if (canNext) $(app.screen, '[data-next]').addEventListener('click', goNext);
-  const unsubscribe = app.hub.subscribe({
-    pedal: (down) => {
-      if (down) (canNext ? goNext : retry)();
+
+  const count = canNext ? 3 : 2;
+  const prompts = pickPromptNotes(spec.difficulty, count, createRng(randomSeed()), {
+    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+  });
+  const promptMap = new Map<string, NotePrompt>([
+    ['menu', prompts[0]],
+    ['retry', prompts[1]],
+  ]);
+  const choices = [
+    { id: 'menu', prompt: prompts[0], onSelect: goMenu },
+    { id: 'retry', prompt: prompts[1], onSelect: retry },
+  ];
+  if (canNext) {
+    promptMap.set('next', prompts[2]);
+    choices.push({ id: 'next', prompt: prompts[2], onSelect: goNext });
+  }
+  let revealedLabels = app.profile.settings.noteNames === 'always';
+  hydrateMiniStaves(app.screen, promptMap, { showLabel: revealedLabels });
+  app.setKeyboardActive(true);
+  const fb = app.screen.querySelector<HTMLElement>('[data-midi-feedback]');
+
+  const noteChoices = new NoteChoiceController(app.hub, choices, {
+    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    graceMs: 400,
+    onPedal: () => (canNext ? goNext : retry)(),
+    onWrong: (midi) => {
+      app.audio.wrong();
+      if (app.profile.settings.noteNames === 'mistakes' && !revealedLabels) {
+        revealedLabels = true;
+        hydrateMiniStaves(app.screen, promptMap, { showLabel: true });
+      }
+      if (fb) fb.textContent = `Played ${midiLabel(midi)} — play one of the shown notes`;
     },
   });
   app.onLeave(() => {
-    unsubscribe();
+    noteChoices.destroy();
+    app.setKeyboardActive(false);
     cancelAnimationFrame(raf);
     timers.forEach((t) => clearTimeout(t));
   });

@@ -8,22 +8,43 @@ export class MidiManager {
   devices: string[] = [];
   onChange: (() => void) | null = null;
   private access: MIDIAccess | null = null;
+  private initPromise: Promise<void> | null = null;
 
   constructor(private readonly hub: InputHub) {}
 
+  get connected(): boolean {
+    return this.devices.length > 0;
+  }
+
   async init(): Promise<void> {
+    if (this.access) return;
+    if (this.initPromise) return this.initPromise;
     if (typeof navigator === 'undefined' || !('requestMIDIAccess' in navigator)) {
       this.setStatus('unsupported');
       return;
     }
-    try {
-      this.access = await navigator.requestMIDIAccess({ sysex: false });
-      this.access.onstatechange = () => this.attach();
-      this.status = 'ready';
+    this.initPromise = (async () => {
+      try {
+        this.access = await navigator.requestMIDIAccess({ sysex: false });
+        this.access.onstatechange = () => this.attach();
+        this.status = 'ready';
+        this.attach();
+      } catch {
+        this.setStatus('denied');
+      } finally {
+        this.initPromise = null;
+      }
+    })();
+    return this.initPromise;
+  }
+
+  async retry(): Promise<boolean> {
+    if (this.access) {
       this.attach();
-    } catch {
-      this.setStatus('denied');
+      return this.connected;
     }
+    await this.init();
+    return this.connected;
   }
 
   private setStatus(status: MidiStatus): void {

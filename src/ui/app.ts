@@ -35,6 +35,7 @@ export class App {
   private keyboardActive = false;
   private cleanup: (() => void) | null = null;
   private knownDevices = new Set<string>();
+  private lastMidiRetryMs = 0;
 
   constructor(root: HTMLElement) {
     this.profile = loadProfile(localStorage);
@@ -57,7 +58,13 @@ export class App {
       },
       noteOff: (e) => this.audio.noteOff(e.midi),
     });
-    const unlock = () => this.audio.unlock();
+    const unlock = () => {
+      this.audio.unlock();
+      if (!this.midi.connected && this.midi.status !== 'unsupported' && Date.now() - this.lastMidiRetryMs > 5000) {
+        this.lastMidiRetryMs = Date.now();
+        void this.midi.retry();
+      }
+    };
     window.addEventListener('pointerdown', unlock, { capture: true });
     window.addEventListener('keydown', unlock, { capture: true });
 
@@ -215,7 +222,7 @@ export class App {
     this.header.innerHTML = `
       <button class="brand" data-home>🎹 <span>Sight<b>Reader</b></span></button>
       <div class="topbar-right">
-        <span class="pill midi-status" data-state="${midi.state}" title="MIDI input"><span class="dot"></span>${esc(midi.text)}</span>
+        <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
         <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
         <div class="level-badge" title="${level.into} / ${level.needed} XP">
           <span class="lvl">${level.level}</span>
@@ -223,5 +230,10 @@ export class App {
         </div>
       </div>`;
     $(this.header, '[data-home]').addEventListener('click', () => this.show('home'));
+    $(this.header, '[data-midi-retry]').addEventListener('click', () => {
+      void this.midi.retry().then((ok) => {
+        if (!ok) this.toast('🎹', 'No MIDI keyboard found', 'Plug in a USB/Bluetooth keyboard and click again.');
+      });
+    });
   }
 }

@@ -1,3 +1,4 @@
+import { eventById } from '../dungeon/events';
 import { UPGRADES, buyUpgrade } from '../dungeon/meta';
 import { FLOORS, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
@@ -6,7 +7,6 @@ import {
   MAX_POTIONS,
   POTION_HEAL,
   POTION_PRICE,
-  ROWS_PER_FLOOR,
   type MapNode,
   type NodeType,
   type RunState,
@@ -15,26 +15,35 @@ import {
   buyPotion,
   buyRelic,
   claimReward,
+  closeEvent,
   createRun,
   endRun,
   leaveShop,
   nodeById,
+  openEvent,
   openShop,
+  reachableFrom,
+  resolveEvent,
   rest,
   usePotion,
   visitTreasure,
 } from '../dungeon/run';
 import { achievementById } from '../game/achievements';
+import { noteWeakness } from '../game/mastery';
 import type { GameSpec } from '../game/modes';
 import type { SessionSummary } from '../game/summary';
-import { PRESETS, cloneSettings, presetById } from '../music/difficulty';
+import { type DifficultySettings, PRESETS, cloneSettings, presetById } from '../music/difficulty';
+import { type NoteChoice, NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
+import { midiLabel } from '../music/theory';
+import { hydrateMiniStaves } from '../render/miniStaff';
 import type { App } from './app';
 import { $, $$, esc } from './html';
 
 const NODE_ICON: Record<NodeType, string> = {
   fight: '⚔️',
   elite: '💀',
+  event: '❓',
   treasure: '💰',
   rest: '🔥',
   shop: '🛒',
@@ -44,13 +53,100 @@ const NODE_ICON: Record<NodeType, string> = {
 const NODE_LABEL: Record<NodeType, string> = {
   fight: 'Battle',
   elite: 'Elite Battle',
+  event: 'Mystery',
   treasure: 'Treasure',
   rest: 'Campfire',
   shop: 'Merchant Shop',
   boss: 'Floor Boss',
 };
 
+const LEGEND_TYPES: readonly NodeType[] = ['fight', 'elite', 'event', 'treasure', 'rest', 'shop', 'boss'];
+
+let activePromptCleanup: (() => void) | null = null;
+let registeredApp: App | null = null;
+
+function clearPromptCleanup(): void {
+  activePromptCleanup?.();
+  activePromptCleanup = null;
+}
+
+function setDungeonCleanup(app: App, fn: () => void): void {
+  clearPromptCleanup();
+  activePromptCleanup = fn;
+  if (registeredApp !== app) {
+    registeredApp = app;
+    app.onLeave(() => {
+      clearPromptCleanup();
+      registeredApp = null;
+    });
+  }
+}
+
+interface PromptEntry {
+  key: string;
+  onSelect: () => void;
+}
+
+function mountNoteChoices(
+  app: App,
+  root: ParentNode,
+  difficulty: DifficultySettings,
+  entries: PromptEntry[],
+  opts: { onPedal?: () => void; graceMs?: number; defaultHint?: string } = {},
+): void {
+  if (entries.length === 0) {
+    setDungeonCleanup(app, () => {});
+    return;
+  }
+
+  const prompts = pickPromptNotes(difficulty, entries.length, createRng(randomSeed()), {
+    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    weakness: (midi) => noteWeakness(app.profile.noteStats, midi),
+  });
+  const promptMap = new Map<string, NotePrompt>();
+  const choices: NoteChoice[] = entries.map((entry, idx) => {
+    const prompt = prompts[idx];
+    promptMap.set(entry.key, prompt);
+    return { id: entry.key, prompt, onSelect: entry.onSelect };
+  });
+
+  let revealedLabels = app.profile.settings.noteNames === 'always';
+  hydrateMiniStaves(root, promptMap, { showLabel: revealedLabels });
+  app.setKeyboardActive(true);
+
+  const feedback = root.querySelector<HTMLElement>('[data-midi-feedback]');
+  if (feedback && opts.defaultHint) feedback.textContent = opts.defaultHint;
+
+  const controller = new NoteChoiceController(app.hub, choices, {
+    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    graceMs: opts.graceMs ?? 350,
+    onPedal: opts.onPedal,
+    onMatch: () => {
+      app.audio.hit('perfect', 1);
+    },
+    onWrong: (midi) => {
+      app.audio.wrong();
+      if (app.profile.settings.noteNames === 'mistakes' && !revealedLabels) {
+        revealedLabels = true;
+        hydrateMiniStaves(root, promptMap, { showLabel: true });
+      }
+      if (feedback) {
+        feedback.textContent = `Played ${midiLabel(midi)} — play one of the shown notes`;
+        feedback.classList.remove('wrong');
+        void feedback.offsetWidth;
+        feedback.classList.add('wrong');
+      }
+    },
+  });
+
+  setDungeonCleanup(app, () => {
+    controller.destroy();
+    app.setKeyboardActive(false);
+  });
+}
+
 export function renderDungeon(app: App, summary?: RunSummary): void {
+  clearPromptCleanup();
   if (summary) {
     renderSummary(app, summary);
     return;
@@ -108,18 +204,40 @@ function renderSummary(app: App, summary: RunSummary): void {
       </section>
 
       <div class="result-actions">
-        <button class="btn big" data-home>☰ Home</button>
-        <button class="btn primary big" data-camp>🏕️ Back to camp</button>
+        <button class="btn big note-btn" data-home>
+          <span>☰ Home</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="home"></canvas>
+        </button>
+        <button class="btn primary big note-btn" data-camp>
+          <span>🏕️ Back to camp</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="camp"></canvas>
+        </button>
       </div>
+      <div class="midi-feedback muted" data-midi-feedback style="text-align:center">Play the matching note (or pedal for Camp)</div>
     </div>`;
 
-  $(app.screen, '[data-home]').addEventListener('click', () => app.show('home'));
-  $(app.screen, '[data-camp]').addEventListener('click', () => renderDungeon(app));
+  const goHome = () => app.show('home');
+  const goCamp = () => renderDungeon(app);
+  $(app.screen, '[data-home]').addEventListener('click', goHome);
+  $(app.screen, '[data-camp]').addEventListener('click', goCamp);
+
+  const preset = presetById(summary.presetId);
+  mountNoteChoices(
+    app,
+    app.screen,
+    preset.settings,
+    [
+      { key: 'home', onSelect: goHome },
+      { key: 'camp', onSelect: goCamp },
+    ],
+    { onPedal: goCamp },
+  );
 }
 
 function renderCamp(app: App): void {
   const meta = app.profile.dungeon;
   const stats = meta.stats;
+  const selectedPreset = presetById(meta.presetId);
 
   app.screen.innerHTML = `
     <div class="screen-title">
@@ -131,7 +249,7 @@ function renderCamp(app: App): void {
     <section class="card dungeon-camp-hero">
       <div>
         <h2>Descend with your keyboard</h2>
-        <p class="muted">Fight monsters across three branching floors. Notes wait for you, but monsters charge their attacks on a timer — read fast, chain combos, hit chords or hard notes for critical strikes, and unleash <b>Fury</b> with the sustain pedal.</p>
+        <p class="muted">Navigate 3 Slay-the-Spire floors using your MIDI keyboard. Each branching path displays a sight-reading note — play the note to choose your route, battle monsters on a timer, survive Mystery rooms, and unleash <b>Fury</b> with the sustain pedal.</p>
       </div>
       <div class="camp-controls">
         <div class="section-label" style="margin:0 0 8px">Sheet music difficulty</div>
@@ -141,8 +259,12 @@ function renderCamp(app: App): void {
               `<button class="chip${p.id === meta.presetId ? ' selected' : ''}" data-preset="${p.id}" title="${esc(p.blurb)}">${p.icon} ${esc(p.name)}</button>`,
           ).join('')}
         </div>
-        <div class="muted" style="font-size:13px;margin-top:8px">${esc(presetById(meta.presetId).blurb)}</div>
-        <button class="btn primary big" data-descend style="margin-top:14px">⚔️ Descend into the Dungeon</button>
+        <div class="muted" style="font-size:13px;margin-top:8px">${esc(selectedPreset.blurb)}</div>
+        <button class="btn primary big note-btn" data-descend style="margin-top:14px;width:100%">
+          <span>⚔️ Descend into the Dungeon</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="descend"></canvas>
+        </button>
+        <div class="midi-feedback muted" data-midi-feedback style="margin-top:6px">Play the note or press the sustain pedal to descend</div>
       </div>
     </section>
 
@@ -180,11 +302,18 @@ function renderCamp(app: App): void {
     <details class="card howto" style="margin-top:18px">
       <summary>How Dungeon of Discord works</summary>
       <div class="howto-grid">
-        <div><b>⚔️ Note-powered combat.</b> Each correct note strikes the monster (Perfect 10, Great 7, Good 4 base damage). Chords, accidentals, and ledger-line notes score <b>Critical Hits</b> (×1.5)!</div>
-        <div><b>🔥 Enrage &amp; Fury.</b> Wrong notes enrage the monster so its next attack hits harder. Clean playing fills your Fury meter — press Space or the sustain pedal to blast the monster and deal ×2 damage for 10 s.</div>
-        <div><b>🗺️ Map &amp; Relics.</b> Pick paths through Battles, Elites, Campfires, Treasure, and Shops. Defeat all 3 floor bosses to win bonus Crystals for permanent Camp upgrades!</div>
+        <div><b>🎹 Play to navigate.</b> Every path, campfire choice, relic, and merchant item displays a sight-reading note on a mini-staff. Play that note on your MIDI keyboard (or computer keys) to select it!</div>
+        <div><b>⚔️ Note-powered combat.</b> Each correct note strikes the monster. Chords, accidentals, and ledger-line notes score <b>Critical Hits</b> (×1.5)! Wrong notes enrage the monster; pedal unleashes <b>Fury</b> (×2 damage).</div>
+        <div><b>🗺️ Slay-the-Spire paths.</b> Plan ahead across Battles, Elites, Mystery rooms, guaranteed mid-floor Treasure, Campfires, and Shops. Hover any path to preview where it leads.</div>
       </div>
     </details>`;
+
+  const descend = () => {
+    const preset = presetById(meta.presetId);
+    meta.activeRun = createRun(randomSeed(), preset.id, cloneSettings(preset.settings), meta);
+    app.save();
+    renderDungeon(app);
+  };
 
   $(app.screen, '[data-back]').addEventListener('click', () => app.show('home'));
   for (const btn of $$(app.screen, '[data-preset]')) {
@@ -194,12 +323,7 @@ function renderCamp(app: App): void {
       renderDungeon(app);
     });
   }
-  $(app.screen, '[data-descend]').addEventListener('click', () => {
-    const preset = presetById(meta.presetId);
-    meta.activeRun = createRun(randomSeed(), preset.id, cloneSettings(preset.settings), meta);
-    app.save();
-    renderDungeon(app);
-  });
+  $(app.screen, '[data-descend]').addEventListener('click', descend);
   for (const btn of $$(app.screen, '[data-upgrade]')) {
     btn.addEventListener('click', () => {
       if (buyUpgrade(meta, btn.dataset.upgrade as (typeof UPGRADES)[number]['id'])) {
@@ -209,13 +333,36 @@ function renderCamp(app: App): void {
       }
     });
   }
+
+  mountNoteChoices(app, app.screen, selectedPreset.settings, [{ key: 'descend', onSelect: descend }], {
+    onPedal: descend,
+  });
+}
+
+function nodeDetail(node: MapNode): { title: string; detail: string } {
+  if ((node.type === 'fight' || node.type === 'elite' || node.type === 'boss') && node.monsterId) {
+    const def = monsterById(node.monsterId);
+    const prefix = node.type === 'boss' ? 'Floor Boss' : node.type === 'elite' ? 'Elite Monster' : 'Battle';
+    return {
+      title: def.name,
+      detail: `${prefix} · ${def.hp} HP`,
+    };
+  }
+  if (node.type === 'event') return { title: 'Mystery Room', detail: 'Random encounter' };
+  if (node.type === 'treasure') return { title: 'Treasure Chest', detail: 'Gold & Relic' };
+  if (node.type === 'rest') return { title: 'Campfire', detail: 'Heal 30% or +8 Max HP' };
+  if (node.type === 'shop') return { title: 'Merchant Shop', detail: 'Spend gold on relics' };
+  return { title: NODE_LABEL[node.type], detail: '' };
 }
 
 function renderActiveRun(app: App, run: RunState): void {
   const floorDef = FLOORS[run.floor] ?? FLOORS[0];
   const hero = run.hero;
-  const avail = new Set(availableNodes(run).map((n) => n.id));
+  const availNodes = availableNodes(run);
+  const availMap = new Map(availNodes.map((n, i) => [n.id, i + 1]));
   const hpPct = Math.round((hero.hp / hero.maxHp) * 100);
+  const modalOpen = Boolean(run.pendingReward || run.shopStock || run.activeEvent);
+  const canDrinkPotion = hero.potions > 0 && hero.hp < hero.maxHp;
 
   app.screen.innerHTML = `
     <div class="screen-title">
@@ -231,7 +378,7 @@ function renderActiveRun(app: App, run: RunState): void {
       </div>
       <div class="status-pills">
         <span class="pill">🪙 ${hero.gold} Gold</span>
-        <button class="btn potion-chip" data-use-potion ${hero.potions <= 0 || hero.hp >= hero.maxHp ? 'disabled' : ''} title="Heal ${POTION_HEAL} HP">
+        <button class="btn potion-chip" data-use-potion ${canDrinkPotion ? '' : 'disabled'} title="Heal ${POTION_HEAL} HP">
           🧪 ${hero.potions} / ${MAX_POTIONS}
         </button>
       </div>
@@ -249,67 +396,233 @@ function renderActiveRun(app: App, run: RunState): void {
       </div>
     </section>
 
-    <section class="card dungeon-map-wrap">
-      ${renderMapSvg(run, avail)}
-    </section>
+    <div class="dungeon-spire-layout">
+      <section class="card dungeon-map-wrap">
+        ${renderMapSvg(run, availMap)}
+      </section>
+
+      <aside class="dungeon-side">
+        <section class="card midi-choice-panel">
+          <div class="midi-panel-head">
+            <div>
+              <h3>Next Room · Play a Note</h3>
+              <div class="muted" style="font-size:12px">
+                ${app.midi.connected ? '🎹 MIDI ready — play a note to advance' : '🎹 Connect MIDI, press A–L keys, or click'}
+              </div>
+            </div>
+            ${
+              !app.midi.connected && app.midi.status !== 'unsupported'
+                ? '<button class="btn small" data-side-midi-retry>Reconnect MIDI</button>'
+                : ''
+            }
+          </div>
+
+          <div class="path-choices">
+            ${
+              availNodes.length > 0
+                ? availNodes
+                    .map((node, i) => {
+                      const info = nodeDetail(node);
+                      return `
+                        <button class="path-choice-card type-${node.type}" data-choice-node="${node.id}">
+                          <span class="choice-idx">${i + 1}</span>
+                          <span class="choice-icon">${NODE_ICON[node.type]}</span>
+                          <div class="choice-meta">
+                            <div class="choice-title">${esc(info.title)}</div>
+                            <div class="choice-sub">${esc(info.detail)}</div>
+                          </div>
+                          <canvas class="mini-staff" width="96" height="64" data-mini-staff="node:${node.id}"></canvas>
+                        </button>`;
+                    })
+                    .join('')
+                : '<div class="muted" style="font-size:13px">Resolve the current encounter to continue.</div>'
+            }
+            ${
+              !modalOpen && canDrinkPotion
+                ? `<button class="path-choice-card potion-card" data-choice-potion>
+                    <span class="choice-idx">🧪</span>
+                    <span class="choice-icon">❤️</span>
+                    <div class="choice-meta">
+                      <div class="choice-title">Drink Healing Potion</div>
+                      <div class="choice-sub">Restore +${POTION_HEAL} HP (${hero.potions} left)</div>
+                    </div>
+                    <canvas class="mini-staff" width="96" height="64" data-mini-staff="potion"></canvas>
+                  </button>`
+                : ''
+            }
+          </div>
+
+          <div class="midi-feedback muted" data-midi-feedback>
+            ${modalOpen ? 'Encounter in progress…' : 'Hover a path to preview where it leads.'}
+          </div>
+        </section>
+
+        <section class="card spire-legend">
+          <div class="section-label" style="margin:0 0 10px">Map Legend · Hover to highlight</div>
+          <div class="legend-grid">
+            ${LEGEND_TYPES.map(
+              (t) =>
+                `<button class="legend-item" data-legend="${t}"><span>${NODE_ICON[t]}</span><span>${NODE_LABEL[t]}</span></button>`,
+            ).join('')}
+          </div>
+        </section>
+      </aside>
+    </div>
     <div data-modal-host></div>`;
 
   $(app.screen, '[data-home]').addEventListener('click', () => app.show('home'));
-  $(app.screen, '[data-use-potion]').addEventListener('click', () => {
+  const drinkPotion = () => {
     if (usePotion(hero)) {
       app.audio.heal();
       app.save();
       renderDungeon(app);
     }
+  };
+  $(app.screen, '[data-use-potion]').addEventListener('click', drinkPotion);
+  app.screen.querySelector('[data-choice-potion]')?.addEventListener('click', drinkPotion);
+  app.screen.querySelector('[data-side-midi-retry]')?.addEventListener('click', () => {
+    void app.midi.retry().then((ok) => {
+      if (ok) renderDungeon(app);
+      else app.toast('🎹', 'No MIDI keyboard found', 'Plug in a USB/Bluetooth keyboard and try again.');
+    });
   });
 
   const modalHost = $(app.screen, '[data-modal-host]');
+  const enterNode = (node: MapNode) => {
+    if (node.type === 'fight' || node.type === 'elite' || node.type === 'boss') {
+      app.save();
+      app.startFight(node.id);
+    } else if (node.type === 'treasure') {
+      visitTreasure(run, node.id, createRng(randomSeed()));
+      app.audio.star(1);
+      app.save();
+      renderDungeon(app);
+    } else if (node.type === 'rest') {
+      showRestModal(app, run, node, modalHost);
+    } else if (node.type === 'shop') {
+      openShop(run, node.id, createRng(randomSeed()));
+      app.save();
+      renderDungeon(app);
+    } else if (node.type === 'event') {
+      openEvent(run, node.id);
+      app.save();
+      renderDungeon(app);
+    }
+  };
+
   $(app.screen, '[data-abandon]').addEventListener('click', () => {
     showAbandonModal(app, run, modalHost);
   });
 
   for (const el of app.screen.querySelectorAll<SVGGElement>('.map-node.available')) {
     el.addEventListener('click', () => {
-      const id = el.dataset.node!;
-      const node = nodeById(run, id);
-      if (!node) return;
-      if (node.type === 'fight' || node.type === 'elite' || node.type === 'boss') {
-        app.save();
-        app.startFight(node.id);
-      } else if (node.type === 'treasure') {
-        visitTreasure(run, node.id, createRng(randomSeed()));
-        app.audio.star(1);
-        app.save();
-        renderDungeon(app);
-      } else if (node.type === 'rest') {
-        showRestModal(app, run, node, modalHost);
-      } else if (node.type === 'shop') {
-        openShop(run, node.id, createRng(randomSeed()));
-        app.save();
-        renderDungeon(app);
-      }
+      const node = nodeById(run, el.dataset.node!);
+      if (node) enterNode(node);
+    });
+  }
+  for (const card of $$(app.screen, '[data-choice-node]')) {
+    card.addEventListener('click', () => {
+      const node = nodeById(run, card.dataset.choiceNode!);
+      if (node) enterNode(node);
     });
   }
 
-  const firstAvail = app.screen.querySelector<SVGElement>('.map-node.available');
-  firstAvail?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  // Interactive Spire path preview & legend highlights
+  const svg = app.screen.querySelector<SVGSVGElement>('.dungeon-map');
+  if (svg) {
+    const clearPreview = () => {
+      svg.classList.remove('path-focus');
+      for (const el of svg.querySelectorAll('.preview')) el.classList.remove('preview');
+    };
+    const showPreview = (startId: string) => {
+      clearPreview();
+      const reach = reachableFrom(run, startId);
+      if (reach.size === 0) return;
+      svg.classList.add('path-focus');
+      for (const n of svg.querySelectorAll<SVGGElement>('.map-node[data-node]')) {
+        if (reach.has(n.dataset.node!)) n.classList.add('preview');
+      }
+      for (const e of svg.querySelectorAll<SVGPathElement>('.map-edge[data-from]')) {
+        if (reach.has(e.dataset.from!) && reach.has(e.dataset.to!)) e.classList.add('preview');
+      }
+    };
+
+    for (const card of $$(app.screen, '[data-choice-node]')) {
+      const id = card.dataset.choiceNode!;
+      card.addEventListener('mouseenter', () => showPreview(id));
+      card.addEventListener('focus', () => showPreview(id));
+      card.addEventListener('mouseleave', clearPreview);
+      card.addEventListener('blur', clearPreview);
+    }
+    for (const nodeEl of svg.querySelectorAll<SVGGElement>('.map-node[data-node]')) {
+      const id = nodeEl.dataset.node!;
+      nodeEl.addEventListener('mouseenter', () => showPreview(id));
+      nodeEl.addEventListener('mouseleave', clearPreview);
+    }
+
+    let lockedLegend: NodeType | null = null;
+    const applyLegend = (type: NodeType | null) => {
+      for (const n of svg.querySelectorAll<SVGGElement>('.map-node[data-type]')) {
+        n.classList.toggle('legend-match', type !== null && n.dataset.type === type);
+      }
+      for (const btn of $$(app.screen, '[data-legend]')) {
+        btn.classList.toggle('active', type !== null && btn.dataset.legend === type);
+      }
+    };
+    for (const btn of $$(app.screen, '[data-legend]')) {
+      const t = btn.dataset.legend as NodeType;
+      btn.addEventListener('mouseenter', () => {
+        if (!lockedLegend) applyLegend(t);
+      });
+      btn.addEventListener('mouseleave', () => applyLegend(lockedLegend));
+      btn.addEventListener('click', () => {
+        lockedLegend = lockedLegend === t ? null : t;
+        applyLegend(lockedLegend);
+      });
+    }
+  }
+
+  const focusNode =
+    app.screen.querySelector<SVGElement>('.map-node.available') ??
+    app.screen.querySelector<SVGElement>('.map-node.current');
+  focusNode?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
   if (run.pendingReward) {
     showRewardModal(app, run, modalHost);
   } else if (run.shopStock) {
     showShopModal(app, run, modalHost);
+  } else if (run.activeEvent) {
+    showEventModal(app, run, modalHost);
+  } else {
+    const entries: PromptEntry[] = availNodes.map((node) => ({
+      key: `node:${node.id}`,
+      onSelect: () => enterNode(node),
+    }));
+    if (canDrinkPotion) {
+      entries.push({ key: 'potion', onSelect: drinkPotion });
+    }
+    mountNoteChoices(app, app.screen, run.difficulty, entries, {
+      defaultHint: 'Hover a path to preview where it leads.',
+    });
   }
 }
 
-function renderMapSvg(run: RunState, avail: Set<string>): string {
-  const width = 400;
-  const rowStep = 56;
-  const padY = 44;
-  const height = padY * 2 + ROWS_PER_FLOOR * rowStep;
+function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
+  const width = 460;
+  const rowStep = 62;
+  const padY = 46;
+  const rowCount = run.map.rows.length;
+  const height = padY * 2 + Math.max(1, rowCount - 1) * rowStep;
   const coords = (node: MapNode): [number, number] => [
-    50 + node.x * (width - 100),
-    height - padY - node.row * rowStep,
+    46 + node.x * (width - 92),
+    height - padY - node.row * rowStep + (node.yJitter ?? 0) * rowStep,
   ];
+
+  const visitedPath = run.visitedPath ?? [];
+  const visitedEdges = new Set<string>();
+  for (let i = 0; i + 1 < visitedPath.length; i++) {
+    visitedEdges.add(`${visitedPath[i]}->${visitedPath[i + 1]}`);
+  }
 
   const edges: string[] = [];
   for (const row of run.map.rows) {
@@ -319,11 +632,14 @@ function renderMapSvg(run: RunState, avail: Set<string>): string {
         const target = nodeById(run, targetId);
         if (!target) continue;
         const [x2, y2] = coords(target);
-        const active =
-          (run.currentNodeId === node.id && avail.has(target.id)) || (node.cleared && target.cleared);
+        const isVisited =
+          visitedEdges.has(`${node.id}->${target.id}`) ||
+          (visitedPath.length === 0 && node.cleared && target.cleared);
+        const isAvailEdge = run.currentNodeId === node.id && availMap.has(target.id);
         const cy = (y1 + y2) / 2;
+        const cls = ['map-edge', isVisited ? 'visited' : '', isAvailEdge ? 'active' : ''].filter(Boolean).join(' ');
         edges.push(
-          `<path class="map-edge${active ? ' active' : ''}" d="M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}" />`,
+          `<path class="${cls}" data-from="${node.id}" data-to="${target.id}" d="M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}" />`,
         );
       }
     }
@@ -333,7 +649,8 @@ function renderMapSvg(run: RunState, avail: Set<string>): string {
   for (const row of run.map.rows) {
     for (const node of row) {
       const [cx, cy] = coords(node);
-      const isAvail = avail.has(node.id);
+      const availIndex = availMap.get(node.id);
+      const isAvail = availIndex !== undefined;
       const isCurrent = run.currentNodeId === node.id;
       const cls = [
         'map-node',
@@ -345,17 +662,22 @@ function renderMapSvg(run: RunState, avail: Set<string>): string {
       ]
         .filter(Boolean)
         .join(' ');
-      const r = node.type === 'boss' ? 24 : 18;
+      const r = node.type === 'boss' ? 24 : 17;
       const tip = node.monsterId
         ? `${NODE_LABEL[node.type]}: ${monsterById(node.monsterId).name}`
         : NODE_LABEL[node.type];
       nodes.push(`
-        <g class="${cls}" data-node="${node.id}" transform="translate(${cx},${cy})">
+        <g class="${cls}" data-node="${node.id}" data-type="${node.type}" transform="translate(${cx},${cy})">
           <title>${esc(tip)}</title>
           ${isAvail ? `<circle class="pulse-ring" r="${r + 6}" />` : ''}
           <circle class="node-bg" r="${r}" />
-          <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 16}">${NODE_ICON[node.type]}</text>
-          ${node.cleared ? `<text class="node-check" x="${r * 0.65}" y="${-r * 0.65}" text-anchor="middle" dominant-baseline="central">✓</text>` : ''}
+          <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 15}">${NODE_ICON[node.type]}</text>
+          ${node.cleared ? `<text class="node-check" x="${r * 0.68}" y="${-r * 0.68}" text-anchor="middle" dominant-baseline="central">✓</text>` : ''}
+          ${
+            isAvail
+              ? `<g class="node-idx-badge" transform="translate(${-r * 0.72},${-r * 0.72})"><circle r="8.5" /><text text-anchor="middle" dominant-baseline="central">${availIndex}</text></g>`
+              : ''
+          }
         </g>`);
     }
   }
@@ -391,7 +713,7 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
         </div>
         ${
           reward.relicChoices.length
-            ? `<p class="muted">Choose a relic to keep for this run:</p>
+            ? `<p class="muted">Play the matching note (or click) to claim a relic:</p>
                <div class="relic-choices">
                  ${reward.relicChoices
                    .map((id) => {
@@ -399,27 +721,47 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
                      return `
                        <button class="relic-card" data-pick-relic="${r.id}">
                          <span class="icon">${r.icon}</span>
-                         <div>
+                         <div style="flex:1">
                            <div class="name">${esc(r.name)} <span class="rarity ${r.rarity}">${r.rarity}</span></div>
                            <div class="desc">${esc(r.description)}</div>
                          </div>
+                         <canvas class="mini-staff" width="96" height="64" data-mini-staff="relic:${r.id}"></canvas>
                        </button>`;
                    })
                    .join('')}
                </div>
-               <button class="btn" data-skip>Skip relic</button>`
-            : '<button class="btn primary big" data-skip>Continue ▶</button>'
+               <button class="btn note-btn" data-skip>
+                 <span>Skip relic</span>
+                 <canvas class="mini-staff" width="96" height="64" data-mini-staff="skip"></canvas>
+               </button>`
+            : `<button class="btn primary big note-btn" data-skip>
+                 <span>Continue ▶</span>
+                 <canvas class="mini-staff" width="96" height="64" data-mini-staff="skip"></canvas>
+               </button>`
         }
+        <div class="midi-feedback muted" data-midi-feedback>
+          ${reward.relicChoices.length ? 'Play a note to pick a relic or skip.' : 'Play the note or press pedal to continue.'}
+        </div>
       </div>
     </div>`;
 
+  const entries: PromptEntry[] = [];
   for (const btn of $$(host, '[data-pick-relic]')) {
-    btn.addEventListener('click', () => {
+    const id = btn.dataset.pickRelic as (typeof reward.relicChoices)[number];
+    const select = () => {
       app.audio.star(2);
-      finishClaim(btn.dataset.pickRelic as (typeof reward.relicChoices)[number]);
-    });
+      finishClaim(id);
+    };
+    btn.addEventListener('click', select);
+    entries.push({ key: `relic:${id}`, onSelect: select });
   }
-  $(host, '[data-skip]').addEventListener('click', () => finishClaim(null));
+  const skip = () => finishClaim(null);
+  $(host, '[data-skip]').addEventListener('click', skip);
+  entries.push({ key: 'skip', onSelect: skip });
+
+  mountNoteChoices(app, host, run.difficulty, entries, {
+    onPedal: reward.relicChoices.length === 0 ? skip : undefined,
+  });
 }
 
 function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement): void {
@@ -428,29 +770,118 @@ function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement
     <div class="overlay dungeon-modal">
       <div class="panel">
         <h2>🔥 Campfire</h2>
-        <p class="muted">Take a moment by the warm embers. Choose one action:</p>
-        <button class="btn primary" data-heal>❤️ Rest · Heal +${healAmt} HP (${run.hero.hp}/${run.hero.maxHp})</button>
-        <button class="btn" data-train>💪 Train · +8 Max HP (and heal 8)</button>
+        <p class="muted">Take a moment by the warm embers. Play a note to choose:</p>
+        <button class="btn primary note-btn" data-heal>
+          <span>❤️ Rest · Heal +${healAmt} HP (${run.hero.hp}/${run.hero.maxHp})</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="heal"></canvas>
+        </button>
+        <button class="btn note-btn" data-train>
+          <span>💪 Train · +8 Max HP (and heal 8)</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="train"></canvas>
+        </button>
+        <div class="midi-feedback muted" data-midi-feedback>Play the matching note on your keyboard.</div>
       </div>
     </div>`;
 
-  $(host, '[data-heal]').addEventListener('click', () => {
+  const pickHeal = () => {
     rest(run, node.id, 'heal');
     app.audio.heal();
     app.save();
     renderDungeon(app);
-  });
-  $(host, '[data-train]').addEventListener('click', () => {
+  };
+  const pickTrain = () => {
     rest(run, node.id, 'train');
     app.audio.star(1);
     app.save();
     renderDungeon(app);
-  });
+  };
+
+  $(host, '[data-heal]').addEventListener('click', pickHeal);
+  $(host, '[data-train]').addEventListener('click', pickTrain);
+
+  mountNoteChoices(app, host, run.difficulty, [
+    { key: 'heal', onSelect: pickHeal },
+    { key: 'train', onSelect: pickTrain },
+  ]);
+}
+
+function showEventModal(app: App, run: RunState, host: HTMLElement): void {
+  const active = run.activeEvent;
+  if (!active) return;
+  const ev = eventById(active.eventId);
+
+  if (active.resolvedText === null) {
+    host.innerHTML = `
+      <div class="overlay dungeon-modal">
+        <div class="panel event-panel">
+          <div style="font-size:38px">${ev.icon}</div>
+          <h2>${esc(ev.title)}</h2>
+          <p class="muted">${esc(ev.description)}</p>
+          <div class="relic-choices">
+            ${ev.choices
+              .map((c) => {
+                const enabled = !c.canChoose || c.canChoose(run.hero);
+                return `
+                  <button class="relic-card" data-ev-choice="${c.id}" ${enabled ? '' : 'disabled'}>
+                    <div style="flex:1">
+                      <div class="name">${esc(c.label)}</div>
+                      <div class="desc">${esc(c.detail)}</div>
+                    </div>
+                    ${enabled ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="ev:${c.id}"></canvas>` : ''}
+                  </button>`;
+              })
+              .join('')}
+          </div>
+          <div class="midi-feedback muted" data-midi-feedback>Play a note to decide your fate.</div>
+        </div>
+      </div>`;
+
+    const entries: PromptEntry[] = [];
+    for (const btn of $$(host, '[data-ev-choice]')) {
+      const id = btn.dataset.evChoice!;
+      const pick = () => {
+        if (resolveEvent(run, id, createRng(randomSeed())) !== null) {
+          app.audio.star(1);
+          app.save();
+          renderDungeon(app);
+        }
+      };
+      btn.addEventListener('click', pick);
+      if (!(btn as HTMLButtonElement).disabled) {
+        entries.push({ key: `ev:${id}`, onSelect: pick });
+      }
+    }
+    mountNoteChoices(app, host, run.difficulty, entries);
+  } else {
+    host.innerHTML = `
+      <div class="overlay dungeon-modal">
+        <div class="panel event-panel">
+          <div style="font-size:38px">${ev.icon}</div>
+          <h2>${esc(ev.title)}</h2>
+          <p class="event-outcome">${esc(active.resolvedText)}</p>
+          <button class="btn primary big note-btn" data-ev-done>
+            <span>Continue ▶</span>
+            <canvas class="mini-staff" width="96" height="64" data-mini-staff="ev-done"></canvas>
+          </button>
+          <div class="midi-feedback muted" data-midi-feedback>Play the note or press pedal to return to the map.</div>
+        </div>
+      </div>`;
+
+    const done = () => {
+      closeEvent(run);
+      app.save();
+      renderDungeon(app);
+    };
+    $(host, '[data-ev-done]').addEventListener('click', done);
+    mountNoteChoices(app, host, run.difficulty, [{ key: 'ev-done', onSelect: done }], { onPedal: done });
+  }
 }
 
 function showShopModal(app: App, run: RunState, host: HTMLElement): void {
   const stock = run.shopStock;
   if (!stock) return;
+
+  const canBuyPotion = run.hero.potions < MAX_POTIONS && run.hero.gold >= POTION_PRICE;
 
   host.innerHTML = `
     <div class="overlay dungeon-modal">
@@ -469,51 +900,70 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
               return `
                 <button class="relic-card" data-buy-relic="${r.id}" ${canBuy ? '' : 'disabled'}>
                   <span class="icon">${r.icon}</span>
-                  <div>
+                  <div style="flex:1">
                     <div class="name">${esc(r.name)}</div>
                     <div class="desc">${esc(r.description)}</div>
                   </div>
                   <span class="price">${sold ? 'SOLD' : `🪙 ${r.price}`}</span>
+                  ${canBuy ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="buy:${r.id}"></canvas>` : ''}
                 </button>`;
             })
             .join('')}
-          <button class="relic-card" data-buy-potion ${run.hero.potions >= MAX_POTIONS || run.hero.gold < POTION_PRICE ? 'disabled' : ''}>
+          <button class="relic-card" data-buy-potion ${canBuyPotion ? '' : 'disabled'}>
             <span class="icon">🧪</span>
-            <div>
+            <div style="flex:1">
               <div class="name">Healing Potion</div>
               <div class="desc">Restores ${POTION_HEAL} HP during a fight or on the map.</div>
             </div>
             <span class="price">${run.hero.potions >= MAX_POTIONS ? 'FULL' : `🪙 ${POTION_PRICE}`}</span>
+            ${canBuyPotion ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="potion"></canvas>` : ''}
           </button>
         </div>
-        <button class="btn primary" data-leave>Leave shop ▶</button>
+        <button class="btn primary note-btn" data-leave>
+          <span>Leave shop ▶</span>
+          <canvas class="mini-staff" width="96" height="64" data-mini-staff="leave"></canvas>
+        </button>
+        <div class="midi-feedback muted" data-midi-feedback>Play a note to buy an item or leave.</div>
       </div>
     </div>`;
 
+  const entries: PromptEntry[] = [];
   for (const btn of $$(host, '[data-buy-relic]')) {
-    btn.addEventListener('click', () => {
-      if (buyRelic(run, btn.dataset.buyRelic as (typeof stock.relics)[number])) {
+    const id = btn.dataset.buyRelic as (typeof stock.relics)[number];
+    const buy = () => {
+      if (buyRelic(run, id)) {
         app.audio.star(1);
         app.save();
         renderDungeon(app);
       }
-    });
+    };
+    btn.addEventListener('click', buy);
+    if (!(btn as HTMLButtonElement).disabled) entries.push({ key: `buy:${id}`, onSelect: buy });
   }
-  $(host, '[data-buy-potion]').addEventListener('click', () => {
+
+  const getPotion = () => {
     if (buyPotion(run)) {
       app.audio.heal();
       app.save();
       renderDungeon(app);
     }
-  });
-  $(host, '[data-leave]').addEventListener('click', () => {
+  };
+  $(host, '[data-buy-potion]').addEventListener('click', getPotion);
+  if (canBuyPotion) entries.push({ key: 'potion', onSelect: getPotion });
+
+  const leave = () => {
     leaveShop(run);
     app.save();
     renderDungeon(app);
-  });
+  };
+  $(host, '[data-leave]').addEventListener('click', leave);
+  entries.push({ key: 'leave', onSelect: leave });
+
+  mountNoteChoices(app, host, run.difficulty, entries);
 }
 
 function showAbandonModal(app: App, run: RunState, host: HTMLElement): void {
+  setDungeonCleanup(app, () => {});
   host.innerHTML = `
     <div class="overlay dungeon-modal">
       <div class="panel">
@@ -529,7 +979,7 @@ function showAbandonModal(app: App, run: RunState, host: HTMLElement): void {
     renderDungeon(app, summary);
   });
   $(host, '[data-cancel-abandon]').addEventListener('click', () => {
-    host.innerHTML = '';
+    renderDungeon(app);
   });
 }
 

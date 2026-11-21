@@ -1,0 +1,266 @@
+import type { Rng } from '../music/rng';
+import { RELICS, type RelicId, relicById } from './relics';
+import type { HeroState } from './run';
+
+export interface EventChoice {
+  readonly id: string;
+  readonly label: string;
+  readonly detail: string;
+  canChoose?(hero: HeroState): boolean;
+  apply(hero: HeroState, rng: Rng): string;
+}
+
+export interface DungeonEvent {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly description: string;
+  readonly choices: readonly EventChoice[];
+}
+
+function addRelicToHero(hero: HeroState, id: RelicId): void {
+  if (hero.relics.includes(id)) return;
+  hero.relics.push(id);
+  if (id === 'heartyStew') {
+    hero.maxHp += 20;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 20);
+  }
+}
+
+function grantRandomRelic(hero: HeroState, rng: Rng): string | null {
+  const pool = RELICS.map((r) => r.id).filter((id) => !hero.relics.includes(id));
+  if (pool.length === 0) return null;
+  const id = rng.pick(pool);
+  addRelicToHero(hero, id);
+  const def = relicById(id);
+  return `${def.icon} ${def.name}`;
+}
+
+export const EVENTS: readonly DungeonEvent[] = [
+  {
+    id: 'fountain-harmony',
+    title: 'Fountain of Harmony',
+    icon: '⛲',
+    description: 'Clear water shimmers inside a basin carved like a grand piano, humming in pure fifths.',
+    choices: [
+      {
+        id: 'drink',
+        label: 'Drink deeply',
+        detail: 'Heal 35% of your max HP.',
+        apply: (hero) => {
+          const heal = Math.max(1, Math.round(hero.maxHp * 0.35));
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + heal);
+          return `You drink the resonant water and recover ${hero.hp - before} HP.`;
+        },
+      },
+      {
+        id: 'toss-coin',
+        label: 'Toss a gold coin',
+        detail: 'Spend 20 gold for +10 Max HP (and heal 10).',
+        canChoose: (hero) => hero.gold >= 20,
+        apply: (hero) => {
+          hero.gold -= 20;
+          hero.maxHp += 10;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 10);
+          return 'The fountain chimes warmly! Your Max HP increased by 10.';
+        },
+      },
+      {
+        id: 'leave',
+        label: 'Listen and move on',
+        detail: 'Gain 10 gold from coins along the rim.',
+        apply: (hero) => {
+          hero.gold += 10;
+          return 'You pocket 10 loose gold coins from the fountain rim.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'wandering-bard',
+    title: 'The Wandering Bard',
+    icon: '🪕',
+    description: 'A cloaked minstrel warms their hands beside a lantern, offering curiosities from deeper floors.',
+    choices: [
+      {
+        id: 'buy-relic',
+        label: 'Trade for a keepsake',
+        detail: 'Spend 35 gold to receive a random relic.',
+        canChoose: (hero) => hero.gold >= 35,
+        apply: (hero, rng) => {
+          hero.gold -= 35;
+          const relic = grantRandomRelic(hero, rng);
+          if (relic) return `The bard hands you ${relic}!`;
+          hero.maxHp += 15;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+          return 'You already carry every relic, so the bard teaches a stamina ballad (+15 Max HP).';
+        },
+      },
+      {
+        id: 'stories',
+        label: 'Share stories',
+        detail: 'Heal 15 HP and gain 15 gold.',
+        apply: (hero) => {
+          hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+          hero.gold += 15;
+          return 'You swap melodies and travel tips, recovering 15 HP and 15 gold.';
+        },
+      },
+      {
+        id: 'brew',
+        label: 'Accept a travel tonic',
+        detail: 'Gain +1 Healing Potion (or +12 HP if belt is full).',
+        apply: (hero) => {
+          if (hero.potions < 3) {
+            hero.potions++;
+            return 'The bard slips a fresh Healing Potion onto your belt.';
+          }
+          hero.hp = Math.min(hero.maxHp, hero.hp + 12);
+          return 'Your belt is full, so you drink the tonic right away (+12 HP).';
+        },
+      },
+    ],
+  },
+  {
+    id: 'cursed-metronome',
+    title: 'Cursed Metronome',
+    icon: '🕰️',
+    description: 'An obsidian metronome ticks violently on a pedestal. Its brass arm hides a gleaming artifact.',
+    choices: [
+      {
+        id: 'endure',
+        label: 'Reach through the beat',
+        detail: 'Take 12 damage (min 1 HP left) to claim a random relic.',
+        apply: (hero, rng) => {
+          const loss = Math.min(hero.hp - 1, 12);
+          hero.hp = Math.max(1, hero.hp - 12);
+          const relic = grantRandomRelic(hero, rng);
+          if (relic) return `You snatch ${relic} through the swinging blade (-${loss} HP)!`;
+          hero.gold += 60;
+          return `You pull out a hidden pouch of 60 gold (-${loss} HP).`;
+        },
+      },
+      {
+        id: 'smash',
+        label: 'Smash the pedestal',
+        detail: 'Gain 25 gold safely.',
+        apply: (hero) => {
+          hero.gold += 25;
+          return 'You shatter the casing and collect 25 gold gears.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'echo-shrine',
+    title: 'Echoing Shrine',
+    icon: '🔊',
+    description: 'Ancient tuning forks vibrate around an altar. Offering vitality amplifies your chord.',
+    choices: [
+      {
+        id: 'sacrifice',
+        label: 'Offer vitality',
+        detail: 'Lose 10 HP (min 1 HP left) to gain +10 Max HP and 35 gold.',
+        apply: (hero) => {
+          hero.hp = Math.max(1, hero.hp - 10);
+          hero.maxHp += 10;
+          hero.gold += 35;
+          return 'The shrine echoes your pulse: +10 Max HP and +35 gold!';
+        },
+      },
+      {
+        id: 'rest',
+        label: 'Breathe in the resonance',
+        detail: 'Heal 20 HP.',
+        apply: (hero) => {
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 20);
+          return `Calm overtones soothe your wounds (+${hero.hp - before} HP).`;
+        },
+      },
+    ],
+  },
+  {
+    id: 'broken-organ',
+    title: 'Ancient Pipe Organ',
+    icon: '🎹',
+    description: 'A dusty cathedral organ leans against the cavern wall, half its pipes plated in gold.',
+    choices: [
+      {
+        id: 'salvage',
+        label: 'Salvage gilded pipes',
+        detail: 'Gain 30 gold.',
+        apply: (hero) => {
+          hero.gold += 30;
+          return 'You pry loose several gilded pipes worth 30 gold.';
+        },
+      },
+      {
+        id: 'mend',
+        label: 'Play a restorative chord',
+        detail: '+6 Max HP and heal 6 HP.',
+        apply: (hero) => {
+          hero.maxHp += 6;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 6);
+          return 'A warm chord reverberates through the hall (+6 Max HP, +6 HP).';
+        },
+      },
+      {
+        id: 'bench',
+        label: 'Search the organ bench',
+        detail: 'Find 1 Healing Potion (or 20 gold if full).',
+        apply: (hero) => {
+          if (hero.potions < 3) {
+            hero.potions++;
+            return 'Inside the bench you find a pristine Healing Potion!';
+          }
+          hero.gold += 20;
+          return 'Your potion belt is full, so you pocket 20 gold hidden in the bench.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'mysterious-merchant',
+    title: 'Masked Collector',
+    icon: '🎭',
+    description: 'A velvet-caped collector opens a suitcase lined with rare keepsakes.',
+    choices: [
+      {
+        id: 'crate',
+        label: 'Buy mystery keepsake',
+        detail: 'Spend 50 gold for a random relic.',
+        canChoose: (hero) => hero.gold >= 50,
+        apply: (hero, rng) => {
+          hero.gold -= 50;
+          const relic = grantRandomRelic(hero, rng);
+          if (relic) return `Inside the velvet box gleams ${relic}!`;
+          hero.gold += 60;
+          return 'No unowned relics remain, so the collector refunds you 60 gold.';
+        },
+      },
+      {
+        id: 'potion',
+        label: 'Buy bargain potion',
+        detail: 'Spend 15 gold for +1 Healing Potion.',
+        canChoose: (hero) => hero.gold >= 15 && hero.potions < 3,
+        apply: (hero) => {
+          hero.gold -= 15;
+          hero.potions++;
+          return 'You acquire a bargain Healing Potion for 15 gold.';
+        },
+      },
+      {
+        id: 'decline',
+        label: 'Bow and pass',
+        detail: 'Keep your gold and continue.',
+        apply: () => 'The collector tips their hat and vanishes into the shadows.',
+      },
+    ],
+  },
+];
+
+export function eventById(id: string): DungeonEvent {
+  return EVENTS.find((e) => e.id === id) ?? EVENTS[0];
+}
