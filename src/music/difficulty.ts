@@ -45,9 +45,9 @@ export const PRESETS: readonly DifficultyPreset[] = [
     id: 'beginner',
     name: 'Beginner',
     icon: '🌱',
-    blurb: 'Treble clef, C4–G4, steps and small skips.',
+    blurb: 'Grand staff, C3–G4 five-finger positions, steps and small skips.',
     settings: {
-      clefMode: 'treble',
+      clefMode: 'grand',
       trebleRange: [d('C4'), d('G4')],
       bassRange: [d('C3'), d('G3')],
       keys: ['C'],

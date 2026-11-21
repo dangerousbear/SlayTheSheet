@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { AudioEngine } from '../audio/audio';
 import { createDungeonProfile } from '../dungeon/meta';
 import { createRun, fightDifficulty } from '../dungeon/run';
 import { type KeyValueStorage, loadProfile } from '../game/profile';
 import { pianoRangeFor } from '../render/renderer';
-import { presetById } from './difficulty';
+import { PRESETS, presetById } from './difficulty';
 import { MusicGenerator } from './generator';
 import {
   KEYBOARD_PRESETS,
@@ -14,7 +15,7 @@ import {
 } from './keyboardRange';
 import { pickPromptNotes } from './notePrompt';
 import { createRng } from './rng';
-import { d } from './theory';
+import { d, keyByName } from './theory';
 
 describe('MIDI keyboard model detection & preset resolution', () => {
   it('detects 61-key and other common controller sizes from MIDI device names', () => {
@@ -121,5 +122,63 @@ describe('Keyboard range enforcement in MusicGenerator, pickPromptNotes, pianoRa
     const loaded = loadProfile(storage);
     expect(loaded.settings.keyboardSizing).toBe('auto');
     expect(loaded.settings.keyboardRange).toEqual([36, 96]);
+    expect(loaded.settings.bgm).toBe(true);
+    expect(loaded.settings.bgmVolume).toBe(0.35);
   });
 });
+
+describe('Grand Staff default & Key-synced Background Music Engine', () => {
+  it('uses both staffs (grand clefMode) across all 5 difficulty presets and upgrades older saved runs', () => {
+    for (const preset of PRESETS) {
+      expect(preset.settings.clefMode).toBe('grand');
+    }
+
+    const store = new Map<string, string>();
+    const storage: KeyValueStorage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => void store.set(k, v),
+      removeItem: (k) => void store.delete(k),
+    };
+    const meta = createDungeonProfile();
+    const legacyRun = createRun(7, 'beginner', { ...presetById('beginner').settings, clefMode: 'treble' }, meta);
+    store.set('sightreader.profile.v1', JSON.stringify({ dungeon: { ...meta, activeRun: legacyRun } }));
+
+    const upgraded = loadProfile(storage);
+    expect(upgraded.dungeon.activeRun?.difficulty.clefMode).toBe('grand');
+  });
+
+  it('tracks key signature, BPM, style, pause, and mute state cleanly on AudioEngine BGM', () => {
+    const audio = new AudioEngine();
+    expect(audio.bgmState).toBeNull();
+
+    audio.startBgm({ key: keyByName('D'), bpm: 92, style: 'battle' });
+    expect(audio.bgmState).toMatchObject({
+      key: { name: 'D', fifths: 2 },
+      bpm: 92,
+      style: 'battle',
+      intense: false,
+      paused: false,
+    });
+
+    audio.updateBgm({ intense: true, bpm: 108, key: keyByName('B♭') });
+    expect(audio.bgmState).toMatchObject({
+      key: { name: 'B♭', fifths: -2 },
+      bpm: 108,
+      intense: true,
+    });
+
+    audio.pauseBgm(true);
+    expect(audio.bgmState?.paused).toBe(true);
+    audio.pauseBgm(false);
+    expect(audio.bgmState?.paused).toBe(false);
+
+    audio.setBgmEnabled(false);
+    audio.setBgmVolume(0.5);
+    expect(audio.bgmEnabled).toBe(false);
+    expect(audio.bgmVolume).toBe(0.5);
+
+    audio.stopBgm();
+    expect(audio.bgmState).toBeNull();
+  });
+});
+

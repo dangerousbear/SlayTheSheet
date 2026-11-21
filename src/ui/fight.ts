@@ -115,6 +115,7 @@ export class FightController {
           <div class="hud-right">
             <button class="btn potion-btn" data-potion title="Drink Healing Potion (+${POTION_HEAL} HP)">🧪 ×${run.hero.potions}</button>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Fury</span><div class="bar"><i></i></div></div>
+            <button class="icon-btn" data-bgm-toggle title="Background music in Key of ${esc(generator.key.name)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
           </div>
         </div>
@@ -173,6 +174,11 @@ export class FightController {
       run.classId,
     );
     this.battle.intro(def.tier === 'boss' ? `BOSS: ${def.name}` : `A wild ${def.name} appears!`, def.taunt);
+    app.audio.startBgm({
+      key: generator.key,
+      bpm: this.session.bpm,
+      style: def.tier === 'boss' ? 'boss' : 'battle',
+    });
 
     this.unsubscribers.push(
       this.session.on((event) => this.onSessionEvent(event)),
@@ -206,6 +212,14 @@ export class FightController {
         this.updateHud();
       }
     });
+    const bgmBtn = $(root, '[data-bgm-toggle]');
+    bgmBtn.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      app.profile.settings.bgm = !app.profile.settings.bgm;
+      bgmBtn.textContent = app.profile.settings.bgm ? '🎵' : '🔇';
+      app.applyAudioSettings();
+      app.save();
+    });
     $(root, '[data-pause]').addEventListener('click', (e) => {
       (e.currentTarget as HTMLElement).blur();
       this.togglePause();
@@ -225,6 +239,7 @@ export class FightController {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.app.audio.stopBgm();
     this.pauseChoices?.destroy();
     this.pauseChoices = null;
     cancelAnimationFrame(this.raf);
@@ -252,6 +267,7 @@ export class FightController {
   private togglePause(): void {
     if (this.combat.outcome !== null) return;
     this.paused = !this.paused;
+    this.app.audio.pauseBgm(this.paused);
     this.el.pause.classList.toggle('hidden', !this.paused);
     this.pauseChoices?.destroy();
     this.pauseChoices = null;
@@ -347,10 +363,12 @@ export class FightController {
         break;
       case 'flowStart':
         audio.flowStart();
+        audio.updateBgm({ intense: true });
         this.el.game.classList.add('flow-active');
         this.battle.setFury(true);
         break;
       case 'flowEnd':
+        audio.updateBgm({ intense: this.combat.phase2 });
         this.el.game.classList.remove('flow-active');
         this.battle.setFury(false);
         break;
@@ -384,6 +402,7 @@ export class FightController {
         break;
       case 'phase2':
         audio.bossPhase2();
+        audio.updateBgm({ intense: true });
         break;
       case 'heal':
         audio.heal();
@@ -392,6 +411,7 @@ export class FightController {
         audio.levelUp();
         break;
       case 'end':
+        audio.stopBgm();
         this.el.game.classList.remove('flow-active');
         this.battle.setFury(false);
         this.finishSoon(event.outcome);

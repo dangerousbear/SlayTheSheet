@@ -8,6 +8,8 @@ export interface Settings {
   instrumentSound: 'auto' | 'on' | 'off';
   volume: number;
   sfx: boolean;
+  bgm: boolean;
+  bgmVolume: number;
   /** Metronome clicks during tempo modes (the count-in always clicks). */
   metronome: boolean;
   noteNames: 'never' | 'mistakes' | 'always';
@@ -49,6 +51,8 @@ export const DEFAULT_SETTINGS: Settings = {
   instrumentSound: 'auto',
   volume: 0.7,
   sfx: true,
+  bgm: true,
+  bgmVolume: 0.35,
   metronome: true,
   noteNames: 'mistakes',
   keyHints: true,
@@ -107,6 +111,8 @@ export function loadProfile(storage: KeyValueStorage): Profile {
       settings: {
         ...DEFAULT_SETTINGS,
         ...saved.settings,
+        bgm: saved.settings?.bgm ?? DEFAULT_SETTINGS.bgm,
+        bgmVolume: saved.settings?.bgmVolume ?? DEFAULT_SETTINGS.bgmVolume,
         keyboardSizing: saved.settings?.keyboardSizing ?? DEFAULT_SETTINGS.keyboardSizing,
         keyboardRange: saved.settings?.keyboardRange
           ? normalizeKeyboardRange(saved.settings.keyboardRange)
@@ -128,7 +134,16 @@ export function loadProfile(storage: KeyValueStorage): Profile {
         defeatedMonsters: { ...saved.dungeon?.defeatedMonsters },
         visitedBiomes: saved.dungeon?.visitedBiomes ? [...saved.dungeon.visitedBiomes] : [],
         startBiomeId: saved.dungeon?.startBiomeId ?? fresh.dungeon.startBiomeId,
-        activeRun: saved.dungeon?.activeRun ?? null,
+        activeRun: saved.dungeon?.activeRun
+          ? {
+              ...saved.dungeon.activeRun,
+              difficulty:
+                saved.dungeon.activeRun.presetId !== 'custom' &&
+                saved.dungeon.activeRun.difficulty?.clefMode === 'treble'
+                  ? { ...saved.dungeon.activeRun.difficulty, clefMode: 'grand' as const }
+                  : saved.dungeon.activeRun.difficulty,
+            }
+          : null,
       },
     };
   } catch {

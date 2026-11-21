@@ -155,6 +155,7 @@ export class App {
   }
 
   private teardown(): void {
+    this.audio.stopBgm();
     this.cleanup?.();
     this.cleanup = null;
     if (this.game) {
@@ -184,6 +185,8 @@ export class App {
   applyAudioSettings(): void {
     this.audio.setVolume(this.profile.settings.volume);
     this.audio.sfxEnabled = this.profile.settings.sfx;
+    this.audio.setBgmEnabled(this.profile.settings.bgm);
+    this.audio.setBgmVolume(this.profile.settings.bgmVolume);
   }
 
   private shouldPlaySound(source: InputSource): boolean {

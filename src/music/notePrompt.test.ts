@@ -7,7 +7,9 @@ import { createRng } from './rng';
 describe('pickPromptNotes', () => {
   it('picks unique notes within difficulty range and falls back cleanly if count exceeds range', () => {
     const beginner = presetById('beginner').settings;
-    const five = pickPromptNotes(beginner, 5, createRng(123));
+    expect(beginner.clefMode).toBe('grand');
+    const trebleBeginner = { ...beginner, clefMode: 'treble' as const };
+    const five = pickPromptNotes(trebleBeginner, 5, createRng(123));
     expect(five).toHaveLength(5);
     expect(new Set(five.map((p) => p.midi)).size).toBe(5);
     for (const p of five) {
@@ -15,7 +17,7 @@ describe('pickPromptNotes', () => {
       expect(p.midi).toBeLessThanOrEqual(67);
     }
 
-    const eight = pickPromptNotes(beginner, 8, createRng(456));
+    const eight = pickPromptNotes(trebleBeginner, 8, createRng(456));
     expect(eight).toHaveLength(8);
     expect(new Set(eight.map((p) => p.midi)).size).toBe(8);
   });

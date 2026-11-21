@@ -432,6 +432,9 @@ export function fightDepth(run: RunState, node: Pick<MapNode, 'row' | 'type'>): 
 
 export function fightDifficulty(run: RunState, node: MapNode): DifficultySettings {
   const s = cloneSettings(run.difficulty);
+  if (run.presetId !== 'custom' && s.clefMode !== 'grand') {
+    s.clefMode = 'grand';
+  }
   const depth = fightDepth(run, node);
 
   // 1. Expand treble & bass note ranges smoothly toward full ledger-line spans

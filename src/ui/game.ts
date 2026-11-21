@@ -50,6 +50,12 @@ export class GameController {
     private readonly spec: GameSpec,
     root: HTMLElement,
   ) {
+    const profile = app.profile;
+    const settings = profile.settings;
+    // Seeded (daily) music must be identical for everyone, so it ignores personal weak spots.
+    const weakness = spec.seed === null ? (midi: number) => noteWeakness(profile.noteStats, midi) : () => 0;
+    const generator = new MusicGenerator(spec.difficulty, createRng(spec.seed ?? randomSeed()), weakness);
+
     root.innerHTML = `
       <div class="game">
         <canvas></canvas>
@@ -59,13 +65,14 @@ export class GameController {
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
           </div>
           <div class="hud-center">
-            <div class="hud-title">${esc(spec.title)}</div>
+            <div class="hud-title">${esc(spec.title)} · 🎼 Key of ${esc(generator.key.name)}</div>
             <div class="progress"><i></i></div>
             <div class="hud-sub"></div>
           </div>
           <div class="hud-right">
             <div class="meter health${spec.useHealth ? '' : ' hidden'}"><span>Harmony</span><div class="bar"><i></i></div></div>
             <div class="meter flow" title="Fill it with clean playing, then press the sustain pedal or Space"><span>Flow</span><div class="bar"><i></i></div></div>
+            <button class="icon-btn" data-bgm-toggle title="Background music in Key of ${esc(generator.key.name)} (click to mute/unmute)">${settings.bgm ? '🎵' : '🔇'}</button>
             <button class="icon-btn" data-pause title="Pause (Esc)">⏸</button>
           </div>
         </div>
@@ -107,12 +114,8 @@ export class GameController {
     };
     if (spec.bars === null) $(root, '.progress').classList.add('hidden');
 
-    const profile = app.profile;
-    const settings = profile.settings;
-    // Seeded (daily) music must be identical for everyone, so it ignores personal weak spots.
-    const weakness = spec.seed === null ? (midi: number) => noteWeakness(profile.noteStats, midi) : () => 0;
-    const generator = new MusicGenerator(spec.difficulty, createRng(spec.seed ?? randomSeed()), weakness);
     this.session = new GameSession(sessionConfigFor(spec, settings), generator);
+    app.audio.startBgm({ key: generator.key, bpm: this.session.bpm, style: 'practice' });
     this.renderer = new GameRenderer($(root, 'canvas') as HTMLCanvasElement, this.session, app.hub, {
       noteNames: settings.noteNames,
       keyHints: settings.keyHints,
@@ -137,6 +140,14 @@ export class GameController {
     );
     app.setKeyboardActive(true);
 
+    const bgmBtn = $(root, '[data-bgm-toggle]');
+    bgmBtn.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLElement).blur();
+      app.profile.settings.bgm = !app.profile.settings.bgm;
+      bgmBtn.textContent = app.profile.settings.bgm ? '🎵' : '🔇';
+      app.applyAudioSettings();
+      app.save();
+    });
     $(root, '[data-pause]').addEventListener('click', () => this.togglePause());
     $(root, '[data-resume]').addEventListener('click', () => this.togglePause());
     $(root, '[data-restart]').addEventListener('click', () => this.app.startGame(this.spec));
@@ -149,6 +160,7 @@ export class GameController {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.app.audio.stopBgm();
     this.pauseChoices?.destroy();
     this.pauseChoices = null;
     cancelAnimationFrame(this.raf);
@@ -165,6 +177,7 @@ export class GameController {
   private togglePause(): void {
     if (this.session.finished) return;
     this.paused = !this.paused;
+    this.app.audio.pauseBgm(this.paused);
     this.el.pause.classList.toggle('hidden', !this.paused);
     this.pauseChoices?.destroy();
     this.pauseChoices = null;
@@ -281,15 +294,21 @@ export class GameController {
         break;
       case 'flowStart':
         audio.flowStart();
+        audio.updateBgm({ intense: true });
         this.el.game.classList.add('flow-active');
         break;
       case 'flowEnd':
+        audio.updateBgm({ intense: false });
         this.el.game.classList.remove('flow-active');
+        break;
+      case 'tempo':
+        audio.updateBgm({ bpm: event.bpm });
         break;
       case 'tick':
         if (event.beat < 0 || this.app.profile.settings.metronome) audio.click(event.beat % 4 === 0);
         break;
       case 'finish':
+        audio.stopBgm();
         this.el.game.classList.remove('flow-active');
         this.finishSoon(event.failed);
         break;

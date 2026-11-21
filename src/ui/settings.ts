@@ -73,8 +73,10 @@ export function renderSettings(app: App): void {
         ${row('Piano sound', 'Play notes through the speakers. Auto = only for computer keys / mouse',
           select('instrumentSound', [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']]))}
         ${row('Sound effects', 'Hit pings, combo fanfares and misses', toggle('sfx'))}
+        ${row('Background music', 'Accompaniment in the same key as your sheet music', toggle('bgm'))}
+        ${row('Music volume', 'Volume of the key-synced accompaniment', `<input type="range" min="0" max="1" step="0.05" value="${s.bgmVolume}" data-setting="bgmVolume" style="width:160px">`)}
         ${row('Metronome', 'Click along in tempo modes (the count-in always clicks)', toggle('metronome'))}
-        ${row('Volume', '', `<input type="range" min="0" max="1" step="0.05" value="${s.volume}" data-setting="volume" style="width:160px">`)}
+        ${row('Master volume', '', `<input type="range" min="0" max="1" step="0.05" value="${s.volume}" data-setting="volume" style="width:160px">`)}
       </section>
       <section class="card">
         <h2>Learning aids</h2>

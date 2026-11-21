@@ -1,32 +1,256 @@
 import type { HitJudgment } from '../game/session';
+import { type KeySignature, pitchInKey, pitchToMidi } from '../music/theory';
+
+export type BgmStyle = 'practice' | 'battle' | 'boss';
+
+export interface BgmOptions {
+  key: KeySignature;
+  bpm: number;
+  style?: BgmStyle;
+  intense?: boolean;
+}
 
 interface Voice {
   gain: GainNode;
   oscillators: OscillatorNode[];
 }
 
+const PROGRESSIONS: Record<BgmStyle, readonly number[]> = {
+  practice: [0, 4, 5, 3], // I - V - vi - IV
+  battle: [5, 3, 0, 4], // vi - IV - I - V
+  boss: [5, 3, 1, 4], // vi - IV - ii - V
+};
+
+const PRACTICE_ARP = [0, 2, 4, 2];
+const BATTLE_ARP = [0, 2, 4, 7, 4, 2, 4, 5];
+
 function midiToFrequency(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-/** Tiny Web Audio synth: a soft piano-like voice for played notes plus game sound effects. */
+function degreeMidi(key: KeySignature, octave: number, offsetSteps: number): number {
+  const tonicStep = (((key.fifths * 4) % 7) + 7) % 7;
+  return pitchToMidi(pitchInKey(key, octave * 7 + tonicStep + offsetSteps));
+}
+
+function fitRegister(midi: number, lo: number, hi: number): number {
+  let m = midi;
+  while (m < lo) m += 12;
+  while (m > hi) m -= 12;
+  return m;
+}
+
+/** Tiny Web Audio synth: a soft piano-like voice for played notes plus sound effects and key-synced accompaniment. */
 export class AudioEngine {
   volume = 0.7;
   sfxEnabled = true;
+  bgmEnabled = true;
+  bgmVolume = 0.35;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private bgmBus: GainNode | null = null;
   private readonly voices = new Map<number, Voice>();
   private noise: AudioBuffer | null = null;
+
+  private bgmOptions: Required<BgmOptions> | null = null;
+  private bgmPaused = false;
+  private bgmTimer: number | null = null;
+  private bgmStep = 0;
+  private bgmNextTime = 0;
+
+  get bgmState(): (Required<BgmOptions> & { paused: boolean }) | null {
+    return this.bgmOptions ? { ...this.bgmOptions, paused: this.bgmPaused } : null;
+  }
 
   /** Must be called from a user gesture (click / key press) to satisfy autoplay rules. */
   unlock(): void {
     const ctx = this.context();
-    if (ctx && ctx.state === 'suspended') void ctx.resume();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(() => {
+        if (this.bgmOptions && !this.bgmPaused) {
+          this.bgmNextTime = ctx.currentTime + 0.04;
+          this.scheduleBgmWindow();
+        }
+      });
+    }
   }
 
   setVolume(volume: number): void {
     this.volume = volume;
     if (this.master) this.master.gain.value = volume;
+  }
+
+  setBgmEnabled(enabled: boolean): void {
+    this.bgmEnabled = enabled;
+    this.syncBgmBus();
+  }
+
+  setBgmVolume(volume: number): void {
+    this.bgmVolume = Math.max(0, Math.min(1, volume));
+    this.syncBgmBus();
+  }
+
+  startBgm(opts: BgmOptions): void {
+    this.bgmOptions = {
+      key: opts.key,
+      bpm: Math.max(40, Math.min(180, opts.bpm)),
+      style: opts.style ?? 'practice',
+      intense: opts.intense ?? false,
+    };
+    this.bgmPaused = false;
+    this.bgmStep = 0;
+    this.syncBgmBus();
+    this.ensureBgmLoop();
+  }
+
+  updateBgm(patch: Partial<BgmOptions>): void {
+    if (!this.bgmOptions) return;
+    this.bgmOptions = {
+      ...this.bgmOptions,
+      ...patch,
+      bpm: Math.max(40, Math.min(180, patch.bpm ?? this.bgmOptions.bpm)),
+    };
+  }
+
+  pauseBgm(paused: boolean): void {
+    if (!this.bgmOptions || this.bgmPaused === paused) return;
+    this.bgmPaused = paused;
+    this.syncBgmBus();
+    if (paused) {
+      if (this.bgmTimer !== null) {
+        clearInterval(this.bgmTimer);
+        this.bgmTimer = null;
+      }
+    } else {
+      this.ensureBgmLoop();
+    }
+  }
+
+  stopBgm(): void {
+    if (this.bgmTimer !== null) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+    this.bgmOptions = null;
+    this.bgmPaused = false;
+    this.bgmStep = 0;
+    this.syncBgmBus();
+  }
+
+  private syncBgmBus(): void {
+    const ctx = this.ctx;
+    const bus = this.bgmBus;
+    if (!ctx || !bus) return;
+    const target = this.bgmEnabled && this.bgmOptions && !this.bgmPaused ? this.bgmVolume : 0;
+    bus.gain.setTargetAtTime(target, ctx.currentTime, 0.06);
+  }
+
+  private ensureBgmLoop(): void {
+    const ctx = this.context();
+    if (!ctx || this.bgmPaused || !this.bgmOptions) return;
+    this.bgmNextTime = ctx.currentTime + 0.05;
+    if (this.bgmTimer !== null) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+    this.scheduleBgmWindow();
+    if (typeof window !== 'undefined') {
+      this.bgmTimer = window.setInterval(() => this.scheduleBgmWindow(), 100);
+    }
+  }
+
+  private scheduleBgmWindow(): void {
+    const ctx = this.ctx;
+    const opts = this.bgmOptions;
+    if (!ctx || !this.bgmBus || !opts || this.bgmPaused || ctx.state !== 'running') return;
+
+    const horizon = ctx.currentTime + 0.24;
+    if (this.bgmNextTime < ctx.currentTime - 0.15) {
+      this.bgmNextTime = ctx.currentTime + 0.02;
+    }
+    while (this.bgmNextTime < horizon) {
+      const stepDur = 60 / opts.bpm / 2; // 8th-note steps
+      this.scheduleBgmStep(this.bgmStep, this.bgmNextTime, stepDur, opts);
+      this.bgmNextTime += stepDur;
+      this.bgmStep++;
+    }
+  }
+
+  private scheduleBgmStep(step: number, when: number, stepDur: number, opts: Required<BgmOptions>): void {
+    const { key, style, intense } = opts;
+    const stepInBar = step % 8;
+    const barIndex = Math.floor(step / 8) % 4;
+    const chordDeg = PROGRESSIONS[style][barIndex];
+
+    // 1. Warm sustained pad chord at start of every bar
+    if (stepInBar === 0) {
+      const padLevel = intense ? 0.036 : 0.028;
+      const padDur = stepDur * 7.6;
+      for (const iv of [0, 2, 4]) {
+        const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 67);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', 560, 0.16);
+      }
+    }
+
+    // 2. Soft bass root/fifth pulse
+    const bassBeat =
+      stepInBar === 0 ||
+      stepInBar === 4 ||
+      (style !== 'practice' && stepInBar === 6) ||
+      (style === 'boss' && intense && stepInBar === 2);
+    if (bassBeat) {
+      const degree = stepInBar === 4 ? chordDeg + 4 : chordDeg;
+      const bassMidi = fitRegister(degreeMidi(key, 2, degree), 36, 51);
+      const bassDur = Math.max(0.14, stepDur * 1.45);
+      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, intense ? 0.13 : 0.1, 'sine', 340, 0.015);
+    }
+
+    // 3. Key-locked diatonic arpeggio pluck
+    const playArp = style !== 'practice' || stepInBar % 2 === 0 || (intense && stepInBar === 5);
+    if (playArp) {
+      const pattern = style === 'practice' ? PRACTICE_ARP : BATTLE_ARP;
+      const arpSlot = style === 'practice' ? Math.floor(stepInBar / 2) % pattern.length : stepInBar;
+      const arpDeg = chordDeg + pattern[arpSlot];
+      const arpMidi = fitRegister(degreeMidi(key, 4, arpDeg), 55, 76);
+      const arpLevel = style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
+      const cutoff = intense ? 1150 : 820;
+      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.2, arpLevel, 'triangle', cutoff, 0.01);
+    }
+
+    // 4. Subtle high octave sparkle when intense (Flow / Fury / Boss Phase 2)
+    if (intense && (stepInBar === 0 || stepInBar === 4)) {
+      const hiMidi = fitRegister(degreeMidi(key, 5, stepInBar === 0 ? chordDeg + 4 : chordDeg + 7), 72, 86);
+      this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.8, 0.024, 'sine', 1600, 0.02);
+    }
+  }
+
+  private bgmNote(
+    freq: number,
+    start: number,
+    duration: number,
+    level: number,
+    type: OscillatorType,
+    cutoff: number,
+    attack: number,
+  ): void {
+    const ctx = this.ctx;
+    const bus = this.bgmBus;
+    if (!ctx || !bus) return;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, start);
+    const atkEnd = start + Math.min(attack, duration * 0.4);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, atkEnd);
+    gain.gain.exponentialRampToValueAtTime(0.0004, start + duration);
+    osc.connect(filter).connect(gain).connect(bus);
+    osc.start(start);
+    osc.stop(start + duration + 0.04);
   }
 
   private context(): AudioContext | null {
@@ -38,6 +262,9 @@ export class AudioEngine {
     const compressor = this.ctx.createDynamicsCompressor();
     compressor.threshold.value = -12;
     this.master.connect(compressor).connect(this.ctx.destination);
+    this.bgmBus = this.ctx.createGain();
+    this.bgmBus.gain.value = this.bgmEnabled && this.bgmOptions && !this.bgmPaused ? this.bgmVolume : 0;
+    this.bgmBus.connect(this.master);
     return this.ctx;
   }
 
