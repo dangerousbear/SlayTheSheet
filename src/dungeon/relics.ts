@@ -14,14 +14,20 @@ export type RelicId =
   | 'metronomeShield'
   | 'goldenClef'
   | 'tempoCrown'
-  | 'resonantHeart';
+  | 'resonantHeart'
+  | 'metronomeHeart'
+  | 'velvetBaton'
+  | 'cursedKey'
+  | 'prismLens'
+  | 'obsidianPedal'
+  | 'sovereignCrown';
 
 export interface RelicDef {
   readonly id: RelicId;
   readonly name: string;
   readonly icon: string;
   readonly description: string;
-  readonly rarity: 'common' | 'rare';
+  readonly rarity: 'common' | 'rare' | 'boss';
   readonly price: number;
 }
 
@@ -154,7 +160,60 @@ export const RELICS: readonly RelicDef[] = [
     rarity: 'rare',
     price: 110,
   },
+  // Boss Relics
+  {
+    id: 'metronomeHeart',
+    name: "Philosopher's Metronome",
+    icon: '⏱️',
+    description: 'Start every fight with +18 Shield and +35% Fury.',
+    rarity: 'boss',
+    price: 0,
+  },
+  {
+    id: 'velvetBaton',
+    name: 'Velvet Baton',
+    icon: '🪄',
+    description: 'All notes deal +35% damage, and Crits deal ×2.5 damage against Monster Shield.',
+    rarity: 'boss',
+    price: 0,
+  },
+  {
+    id: 'cursedKey',
+    name: 'Cursed Tuning Key',
+    icon: '🗝️',
+    description: '+25 Max HP (+25 HP on pickup) and +75% Gold from battles, but Campfires heal 10% less.',
+    rarity: 'boss',
+    price: 0,
+  },
+  {
+    id: 'prismLens',
+    name: 'Astral Prism',
+    icon: '🔮',
+    description: 'Every 5th combo hit heals 4 HP and grants +4 Shield.',
+    rarity: 'boss',
+    price: 0,
+  },
+  {
+    id: 'obsidianPedal',
+    name: 'Obsidian Pedal',
+    icon: '🔥',
+    description: 'Fury charges 40% faster and deals +10% extra monster Max HP on activation.',
+    rarity: 'boss',
+    price: 0,
+  },
+  {
+    id: 'sovereignCrown',
+    name: "Sovereign's Diadem",
+    icon: '👑',
+    description: 'Monster timers 15% slower, +20% Crit damage, and +1 Healing Potion on pickup.',
+    rarity: 'boss',
+    price: 0,
+  },
 ];
+
+export const STANDARD_RELICS: readonly RelicDef[] = RELICS.filter((r) => r.rarity !== 'boss');
+
+export const BOSS_RELICS: readonly RelicId[] = RELICS.filter((r) => r.rarity === 'boss').map((r) => r.id);
 
 export const STARTER_RELICS: readonly RelicId[] = [
   'sharpBlade',

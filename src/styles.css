@@ -2547,5 +2547,282 @@ input[type='range'] {
   }
 }
 
+/* ---------------------------------------------------------------- biomes & bosses */
+
+.dungeon-fight .hud-left {
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.biome-aura-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e0f2fe;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+  cursor: help;
+}
+
+.biome-chips {
+  gap: 6px;
+}
+
+.biome-boss-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: rgba(18, 14, 36, 0.85);
+}
+
+.biome-boss-card[data-biome='catacombs'] {
+  border-color: rgba(249, 115, 22, 0.45);
+}
+
+.biome-boss-card[data-biome='conservatory'] {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.biome-boss-card[data-biome='fungal'] {
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.biome-boss-card[data-biome='clockwork'] {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.biome-boss-card[data-biome='volcano'] {
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.biome-boss-card[data-biome='astral'] {
+  border-color: rgba(167, 139, 250, 0.5);
+}
+
+.boss-preview-canvas {
+  width: 68px;
+  height: 68px;
+  border-radius: 12px;
+  background: rgba(10, 8, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.biome-boss-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.biome-aura-line {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.boss-target-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+.boss-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #fca5a5;
+}
+
+.map-boss-name {
+  fill: #fde68a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  paint-order: stroke;
+  stroke: rgba(10, 8, 24, 0.9);
+  stroke-width: 3px;
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='catacombs'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(249, 115, 22, 0.15), transparent 72%),
+    linear-gradient(180deg, rgba(28, 20, 48, 0.94), rgba(14, 10, 26, 0.98));
+  border-color: rgba(249, 115, 22, 0.28);
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='conservatory'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(56, 189, 248, 0.18), transparent 72%),
+    linear-gradient(180deg, rgba(14, 34, 58, 0.94), rgba(8, 18, 34, 0.98));
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='fungal'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(45, 212, 191, 0.16), transparent 72%),
+    linear-gradient(180deg, rgba(16, 36, 42, 0.94), rgba(9, 20, 26, 0.98));
+  border-color: rgba(45, 212, 191, 0.3);
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='clockwork'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(251, 191, 36, 0.16), transparent 72%),
+    linear-gradient(180deg, rgba(38, 26, 16, 0.94), rgba(20, 14, 8, 0.98));
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='volcano'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(239, 68, 68, 0.2), transparent 72%),
+    linear-gradient(180deg, rgba(44, 16, 24, 0.94), rgba(22, 8, 12, 0.98));
+  border-color: rgba(239, 68, 68, 0.34);
+}
+
+.dungeon-spire-layout .dungeon-map-wrap[data-biome='astral'] {
+  background:
+    radial-gradient(460px 260px at 50% 8%, rgba(167, 139, 250, 0.2), transparent 72%),
+    linear-gradient(180deg, rgba(22, 16, 54, 0.94), rgba(10, 8, 30, 0.98));
+  border-color: rgba(167, 139, 250, 0.34);
+}
+
+.rarity.boss {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(220, 38, 38, 0.32));
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.boss-relic-card {
+  border-color: rgba(251, 191, 36, 0.32);
+  background: rgba(251, 191, 36, 0.045);
+}
+
+.boss-modal .panel {
+  border-color: rgba(251, 191, 36, 0.55);
+  background:
+    radial-gradient(400px 180px at 50% 0%, rgba(251, 191, 36, 0.14), transparent 70%),
+    #1b1540;
+}
+
+.portal-modal .panel {
+  width: min(620px, 95vw);
+}
+
+.biome-portal-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.biome-portal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--biome-accent, #f97316) 55%, rgba(255, 255, 255, 0.18));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(15, 10, 30, 0.4));
+  text-align: left;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.biome-portal-card:hover,
+.biome-portal-card:focus-visible {
+  transform: translateY(-1px);
+  border-color: var(--biome-accent, var(--gold));
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(20, 14, 42, 0.5));
+  outline: none;
+}
+
+.portal-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.portal-head .icon {
+  font-size: 32px;
+  flex-shrink: 0;
+}
+
+.portal-head .name {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.portal-head .desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.portal-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #e2e8f0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.biome-trail {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bestiary-act {
+  margin-bottom: 24px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.bestiary-act-head {
+  font-size: 18px;
+  margin: 0 0 12px;
+  color: var(--gold);
+}
+
+.biome-aura-inline {
+  font-weight: 500;
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.bestiary-archetype {
+  font-size: 11px;
+  color: #fde68a;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+@media (max-width: 720px) {
+  .biome-aura-chip {
+    display: none;
+  }
+}
+
+
 
 

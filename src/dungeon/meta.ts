@@ -1,4 +1,5 @@
 import { HERO_CLASSES, type HeroClassId, heroClassById } from './classes';
+import type { BiomeId } from './monsters';
 import { type RelicId, STARTER_RELICS } from './relics';
 import type { RunState } from './run';
 
@@ -186,6 +187,8 @@ export interface DungeonProfile {
   unlockedRelics: RelicId[];
   discoveredRelics: RelicId[];
   defeatedMonsters: Record<string, number>;
+  visitedBiomes?: BiomeId[];
+  startBiomeId?: BiomeId | 'random';
   activeRun: RunState | null;
   presetId: string;
   stats: DungeonStats;
@@ -212,6 +215,8 @@ export function createDungeonProfile(): DungeonProfile {
     unlockedRelics: [...STARTER_RELICS],
     discoveredRelics: [],
     defeatedMonsters: {},
+    visitedBiomes: [],
+    startBiomeId: 'random',
     activeRun: null,
     presetId: 'beginner',
     stats: { runs: 0, victories: 0, bestFloor: 0, monstersSlain: 0, bossesSlain: 0 },
@@ -284,6 +289,11 @@ export function unlockRelic(meta: DungeonProfile, id: RelicId): boolean {
 
 export function recordDiscoveredRelic(meta: DungeonProfile, id: RelicId): void {
   if (!meta.discoveredRelics.includes(id)) meta.discoveredRelics.push(id);
+}
+
+export function recordVisitedBiome(meta: DungeonProfile, id: BiomeId): void {
+  meta.visitedBiomes ??= [];
+  if (!meta.visitedBiomes.includes(id)) meta.visitedBiomes.push(id);
 }
 
 export function syncMetaUnlocks(

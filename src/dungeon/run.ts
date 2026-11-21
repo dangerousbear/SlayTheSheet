@@ -3,10 +3,18 @@ import { FLOW_MAX, type GameSession } from '../game/session';
 import { type DifficultySettings, cloneSettings } from '../music/difficulty';
 import { type Rng, createRng } from '../music/rng';
 import { type HeroClassId, heroClassById } from './classes';
-import { EVENTS, eventById } from './events';
-import { type DungeonProfile, recordDiscoveredRelic } from './meta';
-import { FLOORS } from './monsters';
-import { RELICS, type RelicId, relicById } from './relics';
+import { eventById, eventsForBiome } from './events';
+import { type DungeonProfile, recordDiscoveredRelic, recordVisitedBiome } from './meta';
+import {
+  type BiomeDef,
+  type BiomeId,
+  type MonsterDef,
+  biomeById,
+  biomesForAct,
+  defaultBiomeForFloor,
+  monsterById,
+} from './monsters';
+import { BOSS_RELICS, type RelicId, STANDARD_RELICS, relicById } from './relics';
 import { type ResonanceInfo, ZERO_RESONANCE } from './resonance';
 
 export type NodeType = 'fight' | 'elite' | 'event' | 'treasure' | 'rest' | 'shop' | 'boss';
@@ -26,6 +34,8 @@ export interface MapNode {
 
 export interface FloorMap {
   floor: number;
+  biomeId?: BiomeId;
+  bossId?: string;
   rows: MapNode[][];
 }
 
@@ -45,6 +55,7 @@ export interface PendingReward {
   xp: number;
   relicChoices: RelicId[];
   title: string;
+  isBossReward?: boolean;
 }
 
 export interface ShopStock {
@@ -66,6 +77,8 @@ export interface RunState {
   relicPool?: RelicId[];
   difficulty: DifficultySettings;
   floor: number;
+  biomeId?: BiomeId;
+  biomesVisited?: BiomeId[];
   map: FloorMap;
   currentNodeId: string | null;
   visitedPath: string[];
@@ -84,6 +97,7 @@ export interface RunSummary {
   crystals: number;
   relics: RelicId[];
   presetId: string;
+  biomesVisited?: BiomeId[];
 }
 
 export const FLOOR_COUNT = 3;
@@ -109,8 +123,29 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
-export function generateFloor(floor: number, rng: Rng): FloorMap {
-  const floorDef = FLOORS[floor] ?? FLOORS[0];
+export function runBiome(run: RunState): BiomeDef {
+  const id = run.biomeId ?? run.map.biomeId;
+  if (id) {
+    try {
+      return biomeById(id);
+    } catch {
+      // Fallback below for unknown saved biome ids
+    }
+  }
+  return defaultBiomeForFloor(run.floor);
+}
+
+export function runBoss(run: RunState): MonsterDef {
+  const bossRow = run.map.rows[run.map.rows.length - 1];
+  const bossId = bossRow?.[0]?.monsterId ?? run.map.bossId ?? runBiome(run).bosses[0];
+  return monsterById(bossId);
+}
+
+export function generateFloor(floor: number, rng: Rng, biomeId?: BiomeId): FloorMap {
+  const biome = biomeId ? biomeById(biomeId) : rng.pick(biomesForAct(floor));
+  const bossId = rng.pick(biome.bosses);
+  const biomeEvents = eventsForBiome(biome.id);
+
   const active: boolean[][] = Array.from({ length: ROWS_PER_FLOOR }, () => Array(MAP_COLS).fill(false));
   const edgeSet = new Set<string>();
 
@@ -181,7 +216,7 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
     type: 'boss',
     next: [],
     cleared: false,
-    monsterId: floorDef.boss,
+    monsterId: bossId,
   };
   for (const node of rows[ROWS_PER_FLOOR - 1]) node.next.push(bossNode.id);
   rows.push([bossNode]);
@@ -223,13 +258,13 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
       }
 
       node.type = type;
-      if (type === 'fight') node.monsterId = rng.pick(floorDef.normals);
-      else if (type === 'elite') node.monsterId = rng.pick(floorDef.elites);
-      else if (type === 'event') node.eventId = rng.pick(EVENTS).id;
+      if (type === 'fight') node.monsterId = rng.pick(biome.normals);
+      else if (type === 'elite') node.monsterId = rng.pick(biome.elites);
+      else if (type === 'event') node.eventId = rng.pick(biomeEvents).id;
     }
   }
 
-  return { floor, rows };
+  return { floor, biomeId: biome.id, bossId, rows };
 }
 
 export function createRun(
@@ -266,6 +301,14 @@ export function createRun(
     }
   }
 
+  const act0Biomes = biomesForAct(0);
+  const preferred =
+    meta.startBiomeId && meta.startBiomeId !== 'random'
+      ? act0Biomes.find((b) => b.id === meta.startBiomeId)
+      : undefined;
+  const startBiome = preferred ?? createRng(seed + 17).pick(act0Biomes);
+  recordVisitedBiome(meta, startBiome.id);
+
   return {
     seed,
     presetId,
@@ -273,7 +316,9 @@ export function createRun(
     relicPool,
     difficulty: cloneSettings(difficulty),
     floor: 0,
-    map: generateFloor(0, createRng(seed)),
+    biomeId: startBiome.id,
+    biomesVisited: [startBiome.id],
+    map: generateFloor(0, createRng(seed), startBiome.id),
     currentNodeId: null,
     visitedPath: [],
     hero,
@@ -325,8 +370,13 @@ export function timerScaleFor(run: RunState, settings: Settings, meta: DungeonPr
   const presetFactor = PRESET_TIMER_FACTOR[run.presetId] ?? 1;
   const classFactor = heroClassById(run.classId).id === 'guardian' ? 1.15 : 1;
   const relicFactor = run.hero.relics.includes('hourglass') ? 1.15 : 1;
+  const crownFactor = run.hero.relics.includes('sovereignCrown') ? 1.15 : 1;
+  const biomeId = runBiome(run).id;
+  const biomeFactor = biomeId === 'conservatory' ? 1.1 : biomeId === 'clockwork' ? 0.92 : 1;
   const upgradeFactor = 1 + 0.05 * meta.upgrades.patience;
-  return presetFactor * classFactor * settings.timingLeniency * relicFactor * upgradeFactor;
+  return (
+    presetFactor * classFactor * settings.timingLeniency * relicFactor * crownFactor * biomeFactor * upgradeFactor
+  );
 }
 
 export function damageMultFor(meta: DungeonProfile, resonance: ResonanceInfo = ZERO_RESONANCE): number {
@@ -337,14 +387,32 @@ export function combatOptionsFor(
   run: RunState,
   meta: DungeonProfile,
   resonance: ResonanceInfo = ZERO_RESONANCE,
-): { damageMult: number; critBonus: number; flowGainMult: number; startFlow: number; startShield: number } {
+): {
+  damageMult: number;
+  critBonus: number;
+  flowGainMult: number;
+  startFlow: number;
+  startShield: number;
+  biomeId: BiomeId;
+} {
   const cls = heroClassById(run.classId);
+  const relics = run.hero.relics;
   return {
     damageMult: damageMultFor(meta, resonance),
-    critBonus: (cls.id === 'blade' ? 0.15 : 0) + 0.12 * (meta.upgrades.keenEye ?? 0),
-    flowGainMult: cls.id === 'blade' ? 1.3 : 1,
-    startFlow: (cls.id === 'maestro' ? 40 : 0) + ((meta.upgrades.overture ?? 0) > 0 ? 25 : 0),
-    startShield: (cls.id === 'guardian' ? 10 : 0) + 6 * (meta.upgrades.aegis ?? 0),
+    critBonus:
+      (cls.id === 'blade' ? 0.15 : 0) +
+      0.12 * (meta.upgrades.keenEye ?? 0) +
+      (relics.includes('sovereignCrown') ? 0.2 : 0),
+    flowGainMult: (cls.id === 'blade' ? 1.3 : 1) * (relics.includes('obsidianPedal') ? 1.4 : 1),
+    startFlow:
+      (cls.id === 'maestro' ? 40 : 0) +
+      ((meta.upgrades.overture ?? 0) > 0 ? 25 : 0) +
+      (relics.includes('metronomeHeart') ? 35 : 0),
+    startShield:
+      (cls.id === 'guardian' ? 10 : 0) +
+      6 * (meta.upgrades.aegis ?? 0) +
+      (relics.includes('metronomeHeart') ? 18 : 0),
+    biomeId: runBiome(run).id,
   };
 }
 
@@ -354,6 +422,10 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
     s.accidentalChance = Math.min(0.3, s.accidentalChance + 0.05);
     s.maxLeap = Math.min(9, s.maxLeap + 1);
     if (s.maxChordSize > 1) s.chordChance = Math.min(1, s.chordChance + 0.1);
+  }
+  if (runBiome(run).id === 'astral') {
+    s.accidentalChance = Math.min(0.35, s.accidentalChance + 0.05);
+    s.maxLeap = Math.min(9, s.maxLeap + 1);
   }
   return s;
 }
@@ -386,16 +458,40 @@ function addRelic(hero: HeroState, id: RelicId): void {
   if (id === 'heartyStew') {
     hero.maxHp += 20;
     hero.hp = Math.min(hero.maxHp, hero.hp + 20);
+  } else if (id === 'cursedKey') {
+    hero.maxHp += 25;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 25);
+  } else if (id === 'sovereignCrown' && hero.potions < MAX_POTIONS) {
+    hero.potions++;
   }
 }
 
 function pickRelics(hero: HeroState, count: number, rng: Rng, allowedPool?: readonly RelicId[]): RelicId[] {
-  const source = allowedPool ?? RELICS.map((r) => r.id);
-  const pool = source.filter((id) => !hero.relics.includes(id));
+  const source = allowedPool ?? STANDARD_RELICS.map((r) => r.id);
+  const pool = source.filter((id) => !hero.relics.includes(id) && relicById(id).rarity !== 'boss');
   const picked: RelicId[] = [];
   while (picked.length < count && pool.length > 0) {
     const idx = rng.int(0, pool.length - 1);
     picked.push(pool.splice(idx, 1)[0]);
+  }
+  return picked;
+}
+
+export function pickBossRelics(hero: HeroState, count: number, rng: Rng): RelicId[] {
+  const bossPool = BOSS_RELICS.filter((id) => !hero.relics.includes(id));
+  const picked: RelicId[] = [];
+  while (picked.length < count && bossPool.length > 0) {
+    const idx = rng.int(0, bossPool.length - 1);
+    picked.push(bossPool.splice(idx, 1)[0]);
+  }
+  if (picked.length < count) {
+    const fallback = STANDARD_RELICS.map((r) => r.id).filter(
+      (id) => !hero.relics.includes(id) && !picked.includes(id),
+    );
+    while (picked.length < count && fallback.length > 0) {
+      const idx = rng.int(0, fallback.length - 1);
+      picked.push(fallback.splice(idx, 1)[0]);
+    }
   }
   return picked;
 }
@@ -423,7 +519,12 @@ export function completeFight(
   }
 
   const baseGold = node.type === 'boss' ? 60 : node.type === 'elite' ? rng.int(30, 45) : rng.int(10, 20);
-  const goldMult = (run.hero.relics.includes('goldTooth') ? 1.5 : 1) * (1 + 0.1 * meta.upgrades.fortune);
+  const biomeMult = runBiome(run).id === 'catacombs' ? 1.1 : 1;
+  const goldMult =
+    (run.hero.relics.includes('goldTooth') ? 1.5 : 1) *
+    (run.hero.relics.includes('cursedKey') ? 1.75 : 1) *
+    (1 + 0.1 * meta.upgrades.fortune) *
+    biomeMult;
   const gold = Math.round(baseGold * goldMult);
   run.hero.gold += gold;
 
@@ -431,14 +532,38 @@ export function completeFight(
   const potion = wantsPotion && run.hero.potions < MAX_POTIONS;
   if (potion) run.hero.potions++;
 
-  const relicChoices = node.type === 'elite' || node.type === 'boss' ? pickRelics(run.hero, 3, rng, run.relicPool) : [];
-  const title = node.type === 'boss' ? 'Boss Vanquished!' : node.type === 'elite' ? 'Elite Defeated!' : 'Victory!';
-  const reward: PendingReward = { gold, potion, xp, relicChoices, title };
+  const relicChoices =
+    node.type === 'boss'
+      ? pickBossRelics(run.hero, 3, rng)
+      : node.type === 'elite'
+        ? pickRelics(run.hero, 3, rng, run.relicPool)
+        : [];
+  const isBossReward = node.type === 'boss';
+  const title = isBossReward
+    ? node.monsterId
+      ? `${monsterById(node.monsterId).name} Vanquished!`
+      : 'Boss Vanquished!'
+    : node.type === 'elite'
+      ? 'Elite Defeated!'
+      : 'Victory!';
+  const reward: PendingReward = {
+    gold,
+    potion,
+    xp,
+    relicChoices,
+    title,
+    ...(isBossReward ? { isBossReward: true } : {}),
+  };
   run.pendingReward = reward;
   return reward;
 }
 
-export function claimReward(run: RunState, relicId: RelicId | null, meta?: DungeonProfile): 'continue' | 'victory' {
+export function claimReward(
+  run: RunState,
+  relicId: RelicId | null,
+  meta?: DungeonProfile,
+  nextBiomeId?: BiomeId,
+): 'continue' | 'victory' {
   if (relicId) {
     addRelic(run.hero, relicId);
     if (meta) recordDiscoveredRelic(meta, relicId);
@@ -448,7 +573,13 @@ export function claimReward(run: RunState, relicId: RelicId | null, meta?: Dunge
   if (current?.type === 'boss') {
     if (run.floor < FLOOR_COUNT - 1) {
       run.floor++;
-      run.map = generateFloor(run.floor, createRng(run.seed + run.floor * 7919));
+      const validNext =
+        nextBiomeId && biomesForAct(run.floor).some((b) => b.id === nextBiomeId) ? nextBiomeId : undefined;
+      run.map = generateFloor(run.floor, createRng(run.seed + run.floor * 7919), validNext);
+      run.biomeId = run.map.biomeId;
+      run.biomesVisited ??= [];
+      if (run.biomeId && !run.biomesVisited.includes(run.biomeId)) run.biomesVisited.push(run.biomeId);
+      if (meta && run.biomeId) recordVisitedBiome(meta, run.biomeId);
       run.currentNodeId = null;
       run.visitedPath = [];
       run.activeEvent = null;
@@ -473,10 +604,11 @@ export function visitTreasure(run: RunState, nodeId: string, rng: Rng): PendingR
 export function rest(run: RunState, nodeId: string, choice: 'heal' | 'train', meta?: DungeonProfile): void {
   markVisited(run, nodeId);
   if (choice === 'heal') {
-    const frac =
+    let frac =
       0.3 +
       (heroClassById(run.classId).id === 'bard' ? 0.1 : 0) +
       ((meta?.upgrades.sanctuary ?? 0) > 0 ? 0.15 : 0);
+    if (run.hero.relics.includes('cursedKey')) frac = Math.max(0.15, frac - 0.1);
     run.hero.hp = Math.min(run.hero.maxHp, run.hero.hp + Math.round(run.hero.maxHp * frac));
   } else {
     const gain = 8 + ((meta?.upgrades.sanctuary ?? 0) > 0 ? 4 : 0);
@@ -524,9 +656,10 @@ export function leaveShop(run: RunState): void {
 
 export function openEvent(run: RunState, nodeId: string): void {
   const node = markVisited(run, nodeId);
+  const fallbackId = eventsForBiome(runBiome(run).id)[0].id;
   run.activeEvent = {
     nodeId,
-    eventId: node.eventId ?? EVENTS[0].id,
+    eventId: node.eventId ?? fallbackId,
     resolvedText: null,
   };
 }
@@ -586,5 +719,6 @@ export function endRun(
     crystals,
     relics: [...run.hero.relics],
     presetId: run.presetId,
+    biomesVisited: [...(run.biomesVisited ?? [runBiome(run).id])],
   };
 }

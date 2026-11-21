@@ -1,6 +1,43 @@
-export type MonsterArt = 'slime' | 'bat' | 'skeleton' | 'goblin' | 'spider' | 'ghost' | 'golem' | 'imp' | 'dragon';
+export type MonsterArt =
+  | 'slime'
+  | 'bat'
+  | 'skeleton'
+  | 'goblin'
+  | 'spider'
+  | 'ghost'
+  | 'golem'
+  | 'imp'
+  | 'dragon'
+  | 'conductor'
+  | 'glacier'
+  | 'hydra'
+  | 'automaton'
+  | 'bell'
+  | 'celestial';
+
 export type MonsterTrait = 'armored' | 'swift' | 'regenerating';
 export type MonsterTier = 'normal' | 'elite' | 'boss';
+
+export type IntentKind = 'attack' | 'heavy' | 'multiHit' | 'fortify' | 'buff' | 'charge' | 'drain';
+
+export interface MonsterIntent {
+  readonly kind: IntentKind;
+  readonly name: string;
+  readonly damageMult?: number;
+  readonly hits?: number;
+  readonly shield?: number;
+  readonly strength?: number;
+  readonly heal?: number;
+  readonly intervalMult?: number;
+}
+
+export interface BossPhase2Def {
+  readonly title: string;
+  readonly speedMult?: number;
+  readonly shield?: number;
+  readonly strength?: number;
+  readonly heal?: number;
+}
 
 export interface MonsterPalette {
   body: string;
@@ -20,6 +57,10 @@ export interface MonsterDef {
   readonly traits: readonly MonsterTrait[];
   readonly scale?: number;
   readonly crown?: boolean;
+  readonly bossIcon?: string;
+  readonly archetype?: string;
+  readonly intents?: readonly MonsterIntent[];
+  readonly phase2?: BossPhase2Def;
   readonly taunt: string;
 }
 
@@ -30,11 +71,36 @@ export interface MonsterInstance {
   readonly intervalMs: number;
 }
 
+export type BiomeId = 'catacombs' | 'conservatory' | 'fungal' | 'clockwork' | 'volcano' | 'astral';
+export type BiomeBackdrop = BiomeId;
+
+export interface BiomeAura {
+  readonly name: string;
+  readonly icon: string;
+  readonly summary: string;
+}
+
 export interface FloorTheme {
   readonly wall: string;
   readonly wallDark: string;
   readonly floor: string;
   readonly torch: string;
+  readonly backdrop?: BiomeBackdrop;
+  readonly particle?: string;
+  readonly mapAccent?: string;
+}
+
+export interface BiomeDef {
+  readonly id: BiomeId;
+  readonly act: 0 | 1 | 2;
+  readonly name: string;
+  readonly icon: string;
+  readonly subtitle: string;
+  readonly aura: BiomeAura;
+  readonly theme: FloorTheme;
+  readonly normals: readonly string[];
+  readonly elites: readonly string[];
+  readonly bosses: readonly string[];
 }
 
 export interface FloorDef {
@@ -46,7 +112,9 @@ export interface FloorDef {
 }
 
 export const MONSTERS: readonly MonsterDef[] = [
-  // Floor 0: Catacombs of Cacophony
+  // =========================================================================
+  // Act I — Catacombs of Cacophony
+  // =========================================================================
   {
     id: 'offkey-slime',
     name: 'Off-Key Slime',
@@ -94,12 +162,77 @@ export const MONSTERS: readonly MonsterDef[] = [
     intervalMs: 7000,
     traits: ['armored'],
     scale: 1.2,
+    intents: [
+      { kind: 'attack', name: 'Brass Blare', damageMult: 1 },
+      { kind: 'fortify', name: 'Brass Wall', shield: 18, strength: 1 },
+    ],
     taunt: 'BLARE! My brass section crushes weak chords!',
   },
+
+  // =========================================================================
+  // Act I — Sunken Conservatory
+  // =========================================================================
+  {
+    id: 'frost-bat',
+    name: 'Frost-Wing Bat',
+    art: 'bat',
+    palette: { body: '#38bdf8', accent: '#0369a1', eye: '#e0f2fe' },
+    tier: 'normal',
+    hp: 44,
+    damage: 7,
+    intervalMs: 6200,
+    traits: ['swift'],
+    taunt: 'Screech! Ice crystallizes on every stammer!',
+  },
+  {
+    id: 'icicle-slime',
+    name: 'Icicle Ooze',
+    art: 'slime',
+    palette: { body: '#67e8f9', accent: '#0284c7', eye: '#ffffff' },
+    tier: 'normal',
+    hp: 55,
+    damage: 8,
+    intervalMs: 7000,
+    traits: [],
+    taunt: 'Chilly shimmer! Slip one semitone and freeze!',
+  },
+  {
+    id: 'skeletal-cellist',
+    name: 'Frozen Cellist',
+    art: 'skeleton',
+    palette: { body: '#e0f2fe', accent: '#7dd3fc', eye: '#38bdf8' },
+    tier: 'normal',
+    hp: 62,
+    damage: 9,
+    intervalMs: 7400,
+    traits: [],
+    taunt: 'My bow draws an endless winter lament…',
+  },
+  {
+    id: 'frost-sentinel',
+    name: 'Glacial Sentinel',
+    art: 'glacier',
+    palette: { body: '#7dd3fc', accent: '#0284c7', eye: '#ffffff' },
+    tier: 'elite',
+    hp: 135,
+    damage: 12,
+    intervalMs: 7200,
+    traits: ['armored'],
+    scale: 1.25,
+    intents: [
+      { kind: 'attack', name: 'Glacial Cleave', damageMult: 1 },
+      { kind: 'fortify', name: 'Permafrost Aegis', shield: 22 },
+    ],
+    taunt: 'Frosted marble yields only to sharp precision.',
+  },
+
+  // =========================================================================
+  // Act I Bosses (Catacombs & Sunken Conservatory)
+  // =========================================================================
   {
     id: 'bone-conductor',
     name: 'The Bone Conductor',
-    art: 'skeleton',
+    art: 'conductor',
     palette: { body: '#f5f5f4', accent: '#f59e0b', eye: '#f97316' },
     tier: 'boss',
     hp: 240,
@@ -108,10 +241,67 @@ export const MONSTERS: readonly MonsterDef[] = [
     traits: [],
     scale: 1.6,
     crown: true,
+    bossIcon: '🎼',
+    archetype: 'Rhythmic Maestro · Fortify, Tempo Buff & Flurry',
+    intents: [
+      { kind: 'attack', name: 'Baton Slash', damageMult: 1 },
+      { kind: 'fortify', name: 'Fermata Ward', shield: 24 },
+      { kind: 'multiHit', name: 'Staccato Flurry', damageMult: 0.45, hits: 3 },
+      { kind: 'buff', name: 'Fortissimo Cue', strength: 2 },
+    ],
+    phase2: { title: 'FINALE MOVEMENT!', speedMult: 0.8, strength: 3 },
     taunt: 'Welcome to the final cadence, little pianist!',
   },
+  {
+    id: 'slime-choir',
+    name: 'King Cacophony',
+    art: 'slime',
+    palette: { body: '#a3e635', accent: '#15803d', eye: '#fef08a' },
+    tier: 'boss',
+    hp: 250,
+    damage: 14,
+    intervalMs: 6500,
+    traits: ['regenerating'],
+    scale: 1.65,
+    crown: true,
+    bossIcon: '👑',
+    archetype: 'Oozing Monarch · Charge, Crushing Slam & Choir Mend',
+    intents: [
+      { kind: 'charge', name: 'Swell the Choir', strength: 2, intervalMult: 0.85 },
+      { kind: 'heavy', name: 'Royal Gelatin Slam', damageMult: 1.55 },
+      { kind: 'drain', name: 'Dissolve & Mend', damageMult: 0.85, heal: 18 },
+      { kind: 'attack', name: 'Acid Splash', damageMult: 1 },
+    ],
+    phase2: { title: 'ROYAL CRESCENDO!', speedMult: 0.82, heal: 25 },
+    taunt: 'GLUG-CHORUS! A hundred flat voices sing as ONE!',
+  },
+  {
+    id: 'glacier-organist',
+    name: 'The Cryo-Organist',
+    art: 'glacier',
+    palette: { body: '#bae6fd', accent: '#0369a1', eye: '#67e8f9' },
+    tier: 'boss',
+    hp: 230,
+    damage: 13,
+    intervalMs: 6600,
+    traits: ['armored'],
+    scale: 1.6,
+    crown: true,
+    bossIcon: '❄️',
+    archetype: 'Frozen Virtuoso · Permafrost Ward & Shiver Flurry',
+    intents: [
+      { kind: 'fortify', name: 'Frozen Pipes', shield: 26 },
+      { kind: 'attack', name: 'Rime Chord', damageMult: 1 },
+      { kind: 'multiHit', name: 'Hailstone Arpeggio', damageMult: 0.42, hits: 3 },
+      { kind: 'heavy', name: 'Glacier Pedal', damageMult: 1.5 },
+    ],
+    phase2: { title: 'ABSOLUTE ZERO FUGUE!', speedMult: 0.8, shield: 30 },
+    taunt: 'Every ivory key turns to brittle ice beneath your hands!',
+  },
 
-  // Floor 1: Fungal Grotto
+  // =========================================================================
+  // Act II — Fungal Grotto
+  // =========================================================================
   {
     id: 'spore-spider',
     name: 'Spore Spider',
@@ -159,8 +349,73 @@ export const MONSTERS: readonly MonsterDef[] = [
     intervalMs: 7500,
     traits: ['armored'],
     scale: 1.25,
+    intents: [
+      { kind: 'attack', name: 'Quartz Smash', damageMult: 1 },
+      { kind: 'fortify', name: 'Prism Carapace', shield: 24 },
+    ],
     taunt: 'Resonant stone shatters clumsy fingers.',
   },
+
+  // =========================================================================
+  // Act II — Clockwork Belfry
+  // =========================================================================
+  {
+    id: 'brass-imp',
+    name: 'Clockwork Imp',
+    art: 'imp',
+    palette: { body: '#d97706', accent: '#fbbf24', eye: '#fef08a' },
+    tier: 'normal',
+    hp: 56,
+    damage: 9,
+    intervalMs: 6200,
+    traits: ['swift'],
+    taunt: 'Tick-tock! Keep pace with the escapement!',
+  },
+  {
+    id: 'ticking-spider',
+    name: 'Springwork Spider',
+    art: 'spider',
+    palette: { body: '#92400e', accent: '#f59e0b', eye: '#38bdf8' },
+    tier: 'normal',
+    hp: 64,
+    damage: 10,
+    intervalMs: 7000,
+    traits: [],
+    taunt: 'Coiled springs and razor-sharp sixteenth notes!',
+  },
+  {
+    id: 'pendulum-wraith',
+    name: 'Pendulum Spirit',
+    art: 'ghost',
+    palette: { body: '#fcd34d', accent: '#b45309', eye: '#fffbeb' },
+    tier: 'normal',
+    hp: 68,
+    damage: 10,
+    intervalMs: 6800,
+    traits: [],
+    taunt: 'Every barline swings closer to midnight…',
+  },
+  {
+    id: 'bell-warden',
+    name: 'Chime Warden',
+    art: 'bell',
+    palette: { body: '#b45309', accent: '#fbbf24', eye: '#fef08a' },
+    tier: 'elite',
+    hp: 165,
+    damage: 14,
+    intervalMs: 7400,
+    traits: ['armored'],
+    scale: 1.25,
+    intents: [
+      { kind: 'attack', name: 'Bronze Toll', damageMult: 1 },
+      { kind: 'fortify', name: 'Belfry Plate', shield: 24, strength: 1 },
+    ],
+    taunt: 'CLANG! No wrong note goes unpunished in the belfry!',
+  },
+
+  // =========================================================================
+  // Act II Bosses (Fungal Grotto & Clockwork Belfry)
+  // =========================================================================
   {
     id: 'banshee-diva',
     name: 'The Banshee Diva',
@@ -173,10 +428,67 @@ export const MONSTERS: readonly MonsterDef[] = [
     traits: ['swift'],
     scale: 1.6,
     crown: true,
+    bossIcon: '👻',
+    archetype: 'Spectral Soprano · Aria Siphon, Shield & Trill Flurry',
+    intents: [
+      { kind: 'attack', name: 'Piercing Aria', damageMult: 1 },
+      { kind: 'drain', name: 'Soul Siphon', damageMult: 0.9, heal: 20 },
+      { kind: 'multiHit', name: 'Coloratura Trill', damageMult: 0.45, hits: 3 },
+      { kind: 'fortify', name: 'Phantom Veil', shield: 28, strength: 2 },
+    ],
+    phase2: { title: 'HIGH C CRESCENDO!', speedMult: 0.8, strength: 3 },
     taunt: 'Listen to my aria — and tremble!',
   },
+  {
+    id: 'mycelial-hydra',
+    name: 'The Spore Hydra',
+    art: 'hydra',
+    palette: { body: '#10b981', accent: '#a855f7', eye: '#bef264' },
+    tier: 'boss',
+    hp: 310,
+    damage: 15,
+    intervalMs: 6300,
+    traits: ['regenerating'],
+    scale: 1.65,
+    crown: true,
+    bossIcon: '🐍',
+    archetype: 'Three-Headed Terror · Rapid Multi-Hit & Venom Growth',
+    intents: [
+      { kind: 'multiHit', name: 'Triple Fang Chord', damageMult: 0.42, hits: 3 },
+      { kind: 'buff', name: 'Mycelial Surge', strength: 3, heal: 18 },
+      { kind: 'multiHit', name: 'Venomous Scale', damageMult: 0.6, hits: 2 },
+      { kind: 'fortify', name: 'Spore Cocoon', shield: 26 },
+    ],
+    phase2: { title: 'FRENZIED HEADS!', speedMult: 0.8, strength: 3 },
+    taunt: 'Cut one melody down, and three louder heads sprout!',
+  },
+  {
+    id: 'grand-metronome',
+    name: 'The Grand Metronome',
+    art: 'automaton',
+    palette: { body: '#d97706', accent: '#38bdf8', eye: '#fef08a' },
+    tier: 'boss',
+    hp: 320,
+    damage: 16,
+    intervalMs: 6400,
+    traits: ['armored'],
+    scale: 1.65,
+    crown: true,
+    bossIcon: '⚙️',
+    archetype: 'Clockwork Arbiter · Shield, Tempo Lock & Hyper-Chord',
+    intents: [
+      { kind: 'fortify', name: 'Gearwork Aegis', shield: 30 },
+      { kind: 'attack', name: 'Pendulum Sweep', damageMult: 1 },
+      { kind: 'charge', name: 'Wind the Mainspring', strength: 3, intervalMult: 0.82 },
+      { kind: 'heavy', name: 'Midnight Strike', damageMult: 1.65 },
+    ],
+    phase2: { title: 'ALLEGRO OVERDRIVE!', speedMult: 0.78, shield: 32, strength: 2 },
+    taunt: 'TICK. TOCK. ZERO RUBATO ALLOWED.',
+  },
 
-  // Floor 2: Dragon's Discord
+  // =========================================================================
+  // Act III — Dragon's Discord
+  // =========================================================================
   {
     id: 'fire-imp',
     name: 'Fire Imp',
@@ -224,8 +536,73 @@ export const MONSTERS: readonly MonsterDef[] = [
     intervalMs: 6500,
     traits: ['swift'],
     scale: 1.25,
+    intents: [
+      { kind: 'attack', name: 'Umbral Slash', damageMult: 1 },
+      { kind: 'multiHit', name: 'Phantom Flurry', damageMult: 0.6, hits: 2 },
+    ],
     taunt: 'Silence falls before the final door…',
   },
+
+  // =========================================================================
+  // Act III — Astral Spire
+  // =========================================================================
+  {
+    id: 'star-wisp',
+    name: 'Nebula Wisp',
+    art: 'ghost',
+    palette: { body: '#a78bfa', accent: '#4f46e5', eye: '#fde047' },
+    tier: 'normal',
+    hp: 64,
+    damage: 10,
+    intervalMs: 6200,
+    traits: ['swift'],
+    taunt: 'A comet streaks faster than your sight!',
+  },
+  {
+    id: 'void-spider',
+    name: 'Constellation Weaver',
+    art: 'spider',
+    palette: { body: '#312e81', accent: '#e879f9', eye: '#facc15' },
+    tier: 'normal',
+    hp: 74,
+    damage: 11,
+    intervalMs: 6900,
+    traits: [],
+    taunt: 'Spinning starlight silk across the treble staff…',
+  },
+  {
+    id: 'astral-golem',
+    name: 'Starforged Construct',
+    art: 'golem',
+    palette: { body: '#334155', accent: '#a855f7', eye: '#fde047' },
+    tier: 'normal',
+    hp: 92,
+    damage: 12,
+    intervalMs: 7800,
+    traits: ['armored'],
+    taunt: 'Carved from fallen meteors and sharp key signatures.',
+  },
+  {
+    id: 'eclipse-hydra',
+    name: 'Eclipse Hydra',
+    art: 'hydra',
+    palette: { body: '#4c1d95', accent: '#f43f5e', eye: '#fde047' },
+    tier: 'elite',
+    hp: 175,
+    damage: 15,
+    intervalMs: 6800,
+    traits: ['regenerating'],
+    scale: 1.25,
+    intents: [
+      { kind: 'attack', name: 'Twin Snap', damageMult: 1 },
+      { kind: 'multiHit', name: 'Eclipse Fangs', damageMult: 0.45, hits: 3 },
+    ],
+    taunt: 'Three shadowed jaws devour the golden cadence!',
+  },
+
+  // =========================================================================
+  // Act III Bosses (Dragon's Discord & Astral Spire)
+  // =========================================================================
   {
     id: 'discordia-dragon',
     name: 'Discordia the Dragon',
@@ -238,33 +615,253 @@ export const MONSTERS: readonly MonsterDef[] = [
     traits: ['armored'],
     scale: 1.7,
     crown: true,
+    bossIcon: '🐉',
+    archetype: 'Pyre Wyrm · Heavy Flame, Dragon Scales & Wing Flurry',
+    intents: [
+      { kind: 'attack', name: 'Claw Rend', damageMult: 1 },
+      { kind: 'fortify', name: 'Molten Scales', shield: 34, strength: 2 },
+      { kind: 'multiHit', name: 'Wingstorm Beats', damageMult: 0.5, hits: 3 },
+      { kind: 'heavy', name: 'Dissonant Hellfire', damageMult: 1.55 },
+    ],
+    phase2: { title: 'INFERNO CODA!', speedMult: 0.78, shield: 30, strength: 3 },
     taunt: 'ALL HARMONY BURNS IN MY DISSONANCE!',
+  },
+  {
+    id: 'iron-carillon',
+    name: 'The Iron Carillon',
+    art: 'bell',
+    palette: { body: '#78350f', accent: '#ef4444', eye: '#fde047' },
+    tier: 'boss',
+    hp: 390,
+    damage: 18,
+    intervalMs: 6500,
+    traits: ['armored'],
+    scale: 1.7,
+    crown: true,
+    bossIcon: '🔔',
+    archetype: 'Siege Bell · Iron Tolling, Echo Flurry & Shatter Chime',
+    intents: [
+      { kind: 'fortify', name: 'Iron Reverberation', shield: 36 },
+      { kind: 'multiHit', name: 'Double Clapper', damageMult: 0.65, hits: 2 },
+      { kind: 'charge', name: 'Gather Resonance', strength: 3, intervalMult: 0.85 },
+      { kind: 'heavy', name: 'Doom Knell', damageMult: 1.65 },
+    ],
+    phase2: { title: 'APOCALYPSE TOLL!', speedMult: 0.8, shield: 40, strength: 3 },
+    taunt: 'ONE FINAL PEAL SHALL SHATTER EVERY CHORD!',
+  },
+  {
+    id: 'seraph-silence',
+    name: 'Seraph of Silence',
+    art: 'celestial',
+    palette: { body: '#6366f1', accent: '#f472b6', eye: '#fef08a' },
+    tier: 'boss',
+    hp: 400,
+    damage: 18,
+    intervalMs: 6200,
+    traits: ['swift'],
+    scale: 1.68,
+    crown: true,
+    bossIcon: '🌌',
+    archetype: 'Astral Archon · Stardust Aegis, Siphon & Supernova',
+    intents: [
+      { kind: 'multiHit', name: 'Starlight Spears', damageMult: 0.45, hits: 3 },
+      { kind: 'fortify', name: 'Nebula Barrier', shield: 34, strength: 2 },
+      { kind: 'drain', name: 'Void Absorption', damageMult: 0.9, heal: 24 },
+      { kind: 'heavy', name: 'Supernova Requiem', damageMult: 1.55 },
+    ],
+    phase2: { title: 'ECLIPSE SONATA!', speedMult: 0.78, shield: 35, strength: 4 },
+    taunt: 'Even the stars bow when the final rest is written.',
   },
 ];
 
-export const FLOORS: readonly FloorDef[] = [
+export const BIOMES: readonly BiomeDef[] = [
   {
+    id: 'catacombs',
+    act: 0,
     name: 'Catacombs of Cacophony',
-    theme: { wall: '#272042', wallDark: '#161129', floor: '#1c1830', torch: '#f97316' },
+    icon: '🕯️',
+    subtitle: 'Torchlit stone vaults echoing with rattling bones and sharp-edged slimes.',
+    aura: {
+      name: 'Crypt Echo',
+      icon: '🕯️',
+      summary: '+10% Crit damage & +10% Gold from battles.',
+    },
+    theme: {
+      wall: '#272042',
+      wallDark: '#161129',
+      floor: '#1c1830',
+      torch: '#f97316',
+      backdrop: 'catacombs',
+      particle: '#fbbf24',
+      mapAccent: '#f97316',
+    },
     normals: ['offkey-slime', 'flat-bat', 'skeletal-drummer'],
     elites: ['goblin-bandmaster'],
-    boss: 'bone-conductor',
+    bosses: ['bone-conductor', 'slime-choir'],
   },
   {
+    id: 'conservatory',
+    act: 0,
+    name: 'Sunken Conservatory',
+    icon: '❄️',
+    subtitle: 'Frost-draped glasshouse vaults where frozen pipes chime in brittle fifths.',
+    aura: {
+      name: 'Brittle Frost',
+      icon: '❄️',
+      summary: 'Foes start with Frost Shield (+12% HP); enemy timers 10% slower.',
+    },
+    theme: {
+      wall: '#17324d',
+      wallDark: '#0b1a2e',
+      floor: '#10243a',
+      torch: '#38bdf8',
+      backdrop: 'conservatory',
+      particle: '#bae6fd',
+      mapAccent: '#38bdf8',
+    },
+    normals: ['frost-bat', 'icicle-slime', 'skeletal-cellist'],
+    elites: ['frost-sentinel'],
+    bosses: ['glacier-organist', 'slime-choir'],
+  },
+  {
+    id: 'fungal',
+    act: 1,
     name: 'Fungal Grotto',
-    theme: { wall: '#1b2c38', wallDark: '#0f1b24', floor: '#13242b', torch: '#22d3ee' },
+    icon: '🍄',
+    subtitle: 'Bioluminescent caverns pulsing with spores that knit wounds mid-aria.',
+    aura: {
+      name: 'Spore Bloom',
+      icon: '🍄',
+      summary: 'Monsters heal 4% on turn; every 8-combo heals Hero +3 HP.',
+    },
+    theme: {
+      wall: '#1b2c38',
+      wallDark: '#0f1b24',
+      floor: '#13242b',
+      torch: '#22d3ee',
+      backdrop: 'fungal',
+      particle: '#a3e635',
+      mapAccent: '#2dd4bf',
+    },
     normals: ['spore-spider', 'wailing-ghost', 'mossy-slime'],
     elites: ['crystal-golem'],
-    boss: 'banshee-diva',
+    bosses: ['banshee-diva', 'mycelial-hydra'],
   },
   {
+    id: 'clockwork',
+    act: 1,
+    name: 'Clockwork Belfry',
+    icon: '⚙️',
+    subtitle: 'Towering brass escapements and spinning cogs demanding razor rhythm.',
+    aura: {
+      name: 'Precision Gears',
+      icon: '⚙️',
+      summary: '+15% Crit dmg, +25% Perfect Fury charge, +8% faster enemy timers.',
+    },
+    theme: {
+      wall: '#31251b',
+      wallDark: '#1b130d',
+      floor: '#261b13',
+      torch: '#f59e0b',
+      backdrop: 'clockwork',
+      particle: '#fcd34d',
+      mapAccent: '#fbbf24',
+    },
+    normals: ['brass-imp', 'ticking-spider', 'pendulum-wraith'],
+    elites: ['bell-warden'],
+    bosses: ['grand-metronome', 'banshee-diva'],
+  },
+  {
+    id: 'volcano',
+    act: 2,
     name: "Dragon's Discord",
-    theme: { wall: '#381a24', wallDark: '#1e0c12', floor: '#261116', torch: '#ef4444' },
+    icon: '🌋',
+    subtitle: 'Molten basalt fissures where every note strikes like forged steel.',
+    aura: {
+      name: 'Molten Crescendo',
+      icon: '🌋',
+      summary: 'Both Hero and Monsters deal +15% damage.',
+    },
+    theme: {
+      wall: '#381a24',
+      wallDark: '#1e0c12',
+      floor: '#261116',
+      torch: '#ef4444',
+      backdrop: 'volcano',
+      particle: '#fb923c',
+      mapAccent: '#ef4444',
+    },
     normals: ['fire-imp', 'obsidian-golem', 'goblin-shaman'],
     elites: ['shadow-wraith'],
-    boss: 'discordia-dragon',
+    bosses: ['discordia-dragon', 'iron-carillon'],
+  },
+  {
+    id: 'astral',
+    act: 2,
+    name: 'Astral Spire',
+    icon: '🌌',
+    subtitle: 'Starlit obsidian colonnades suspended above an infinite cosmic staff.',
+    aura: {
+      name: 'Celestial Key',
+      icon: '🌌',
+      summary: 'Crits grant Hero +3 Shield; sharper harmonic intervals.',
+    },
+    theme: {
+      wall: '#1e1945',
+      wallDark: '#0c0924',
+      floor: '#151034',
+      torch: '#c084fc',
+      backdrop: 'astral',
+      particle: '#e9d5ff',
+      mapAccent: '#a78bfa',
+    },
+    normals: ['star-wisp', 'void-spider', 'astral-golem'],
+    elites: ['eclipse-hydra'],
+    bosses: ['seraph-silence', 'iron-carillon'],
   },
 ];
+
+const DEFAULT_BIOME_BY_ACT: readonly BiomeId[] = ['catacombs', 'fungal', 'volcano'];
+
+export const FLOORS: readonly FloorDef[] = DEFAULT_BIOME_BY_ACT.map((id) => {
+  const b = BIOMES.find((biome) => biome.id === id)!;
+  return {
+    name: b.name,
+    theme: b.theme,
+    normals: b.normals,
+    elites: b.elites,
+    boss: b.bosses[0],
+  };
+});
+
+export function biomeById(id: BiomeId): BiomeDef {
+  const biome = BIOMES.find((b) => b.id === id);
+  if (!biome) throw new Error(`Unknown biome: ${id}`);
+  return biome;
+}
+
+export function biomesForAct(act: number): BiomeDef[] {
+  const clamped = Math.max(0, Math.min(2, act)) as 0 | 1 | 2;
+  return BIOMES.filter((b) => b.act === clamped);
+}
+
+export function defaultBiomeForFloor(floor: number): BiomeDef {
+  const id = DEFAULT_BIOME_BY_ACT[Math.max(0, Math.min(DEFAULT_BIOME_BY_ACT.length - 1, floor))];
+  return biomeById(id);
+}
+
+export function bossesForAct(act: number): MonsterDef[] {
+  const seen = new Set<string>();
+  const out: MonsterDef[] = [];
+  for (const b of biomesForAct(act)) {
+    for (const bossId of b.bosses) {
+      if (seen.has(bossId)) continue;
+      seen.add(bossId);
+      out.push(monsterById(bossId));
+    }
+  }
+  return out;
+}
 
 export function monsterById(id: string): MonsterDef {
   const def = MONSTERS.find((m) => m.id === id);

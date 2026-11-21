@@ -14,8 +14,16 @@ import {
   unlockRelic,
   upgradeById,
 } from '../dungeon/meta';
-import { FLOORS, MONSTERS, monsterById } from '../dungeon/monsters';
-import { RELICS, type RelicId, relicById } from '../dungeon/relics';
+import {
+  BIOMES,
+  type BiomeId,
+  MONSTERS,
+  biomeById,
+  biomesForAct,
+  bossesForAct,
+  monsterById,
+} from '../dungeon/monsters';
+import { BOSS_RELICS, RELICS, type RelicId, STANDARD_RELICS, relicById } from '../dungeon/relics';
 import { computeResonance } from '../dungeon/resonance';
 import {
   FLOOR_COUNT,
@@ -41,6 +49,8 @@ import {
   relicShopPrice,
   resolveEvent,
   rest,
+  runBiome,
+  runBoss,
   shopDiscountFor,
   usePotion,
   visitTreasure,
@@ -216,6 +226,16 @@ function renderSummary(app: App, summary: RunSummary): void {
         <div class="verdict">Dungeon Run Complete</div>
         <h1>${heading}</h1>
         <p class="muted">${esc(subtitle)}</p>
+        ${
+          summary.biomesVisited?.length
+            ? `<div class="biome-trail">${summary.biomesVisited
+                .map((id) => {
+                  const b = biomeById(id);
+                  return `<span class="pill">${b.icon} ${esc(b.name)}</span>`;
+                })
+                .join('<span class="muted">→</span>')}</div>`
+            : ''
+        }
         <div class="crystal-gain">+${summary.crystals} 💎 Crystals</div>
       </section>
 
@@ -389,12 +409,14 @@ function renderCampTabContent(app: App, resonance: ReturnType<typeof computeReso
   }
 
   if (campTab === 'vault') {
+    const discoveredStd = STANDARD_RELICS.filter((r) => meta.discoveredRelics.includes(r.id)).length;
+    const discoveredBoss = BOSS_RELICS.filter((id) => meta.discoveredRelics.includes(id)).length;
     return `
       <div class="talent-toolbar">
-        <div class="muted">Unlocked in pool: <b>${meta.unlockedRelics.length} / ${RELICS.length}</b> · Discovered in runs: <b>${meta.discoveredRelics.length} / ${RELICS.length}</b></div>
+        <div class="muted">Standard Pool: <b>${meta.unlockedRelics.length} / ${STANDARD_RELICS.length}</b> · Discovered: <b>${discoveredStd} / ${STANDARD_RELICS.length}</b> · Boss Relics: <b>${discoveredBoss} / ${BOSS_RELICS.length}</b></div>
       </div>
       <section class="vault-grid">
-        ${RELICS.map((r) => {
+        ${STANDARD_RELICS.map((r) => {
           const unlocked = meta.unlockedRelics.includes(r.id);
           const discovered = meta.discoveredRelics.includes(r.id);
           const rule = RELIC_UNLOCKS[r.id];
@@ -419,45 +441,85 @@ function renderCampTabContent(app: App, resonance: ReturnType<typeof computeReso
               }
             </div>`;
         }).join('')}
+      </section>
+      <div class="section-label" style="margin:22px 0 8px">👑 Boss Relics (${discoveredBoss} / ${BOSS_RELICS.length} discovered)</div>
+      <p class="muted" style="font-size:13px;margin:0 0 12px">Dropped exclusively in golden Boss Chests after vanquishing Act Bosses.</p>
+      <section class="vault-grid">
+        ${BOSS_RELICS.map((id) => {
+          const r = relicById(id);
+          const discovered = meta.discoveredRelics.includes(id);
+          return `
+            <div class="card vault-card boss-relic-card${!discovered ? ' locked' : ''}">
+              <div class="vault-top">
+                <span class="icon">${r.icon}</span>
+                <div>
+                  <div class="name">${esc(r.name)} <span class="rarity boss">boss</span></div>
+                  <div class="muted" style="font-size:12px">${discovered ? '✔ Claimed in Boss Chest' : '🔒 Defeat Act Bosses to discover'}</div>
+                </div>
+              </div>
+              <p class="muted" style="margin:0;font-size:13px">${esc(r.description)}</p>
+            </div>`;
+        }).join('')}
       </section>`;
   }
 
   // Bestiary
   const defeatedCount = MONSTERS.filter((m) => (meta.defeatedMonsters[m.id] ?? 0) > 0).length;
+  const visitedBiomes = meta.visitedBiomes?.length ?? 0;
+  const renderBestiaryCard = (m: (typeof MONSTERS)[number]) => {
+    const slain = meta.defeatedMonsters[m.id] ?? 0;
+    const known = slain > 0;
+    return `
+      <div class="card bestiary-card${known ? '' : ' unknown'}">
+        <canvas class="bestiary-sprite" width="80" height="80" data-monster-canvas="${m.id}"></canvas>
+        <div class="bestiary-info">
+          <div class="name">${known ? esc(m.name) : '???'} <span class="tier-tag ${m.tier}">${m.tier}</span></div>
+          ${
+            known
+              ? `<div class="muted" style="font-size:12px">❤️ ${m.hp} HP · ⚔️ ${m.damage} DMG${m.traits.length ? ` · ${m.traits.join(', ')}` : ''}</div>
+                 ${m.archetype ? `<div class="bestiary-archetype">${esc(m.archetype)}</div>` : ''}
+                 <div class="bestiary-taunt">"${esc(m.taunt)}"</div>
+                 <div class="slain-count">Slain ${slain}×</div>`
+              : `<div class="muted" style="font-size:12px">Defeat this ${m.tier === 'boss' ? 'Act Boss' : 'monster'} in the dungeon to record its entry.</div>`
+          }
+        </div>
+      </div>`;
+  };
+
   return `
     <div class="talent-toolbar">
-      <div class="muted">Monsters recorded: <b>${defeatedCount} / ${MONSTERS.length}</b></div>
+      <div class="muted">Monsters recorded: <b>${defeatedCount} / ${MONSTERS.length}</b> · Biomes explored: <b>${visitedBiomes} / ${BIOMES.length}</b></div>
     </div>
-    ${FLOORS.map((floor, fi) => {
-      const floorIds = new Set([...floor.normals, ...floor.elites, floor.boss]);
-      const floorMonsters = MONSTERS.filter((m) => floorIds.has(m.id));
-      return `
-        <div class="bestiary-floor">
-          <div class="section-label">Floor ${fi + 1} · ${esc(floor.name)}</div>
-          <div class="bestiary-grid">
-            ${floorMonsters
-              .map((m) => {
-                const slain = meta.defeatedMonsters[m.id] ?? 0;
-                const known = slain > 0;
+    ${[0, 1, 2]
+      .map((act) => {
+        const actBiomes = biomesForAct(act);
+        const actBosses = bossesForAct(act);
+        return `
+          <div class="bestiary-act">
+            <h3 class="bestiary-act-head">Act ${act + 1} Biomes &amp; Bosses</h3>
+            ${actBiomes
+              .map((biome) => {
+                const biomeIds = new Set([...biome.normals, ...biome.elites]);
+                const biomeMonsters = MONSTERS.filter((m) => biomeIds.has(m.id));
+                const seen = (meta.visitedBiomes ?? []).includes(biome.id);
                 return `
-                  <div class="card bestiary-card${known ? '' : ' unknown'}">
-                    <canvas class="bestiary-sprite" width="80" height="80" data-monster-canvas="${m.id}"></canvas>
-                    <div class="bestiary-info">
-                      <div class="name">${known ? esc(m.name) : '???'} <span class="tier-tag ${m.tier}">${m.tier}</span></div>
-                      ${
-                        known
-                          ? `<div class="muted" style="font-size:12px">❤️ ${m.hp} HP · ⚔️ ${m.damage} DMG${m.traits.length ? ` · ${m.traits.join(', ')}` : ''}</div>
-                             <div class="bestiary-taunt">"${esc(m.taunt)}"</div>
-                             <div class="slain-count">Slain ${slain}×</div>`
-                          : `<div class="muted" style="font-size:12px">Defeat this monster in the dungeon to record its entry.</div>`
-                      }
+                  <div class="bestiary-floor">
+                    <div class="section-label">
+                      ${biome.icon} ${esc(biome.name)}
+                      <span class="biome-aura-inline">· ${biome.aura.icon} ${esc(biome.aura.name)}: ${esc(biome.aura.summary)}</span>
+                      ${seen ? ' <span class="pill" style="font-size:10px;padding:2px 7px;margin-left:6px">Visited</span>' : ''}
                     </div>
+                    <div class="bestiary-grid">${biomeMonsters.map(renderBestiaryCard).join('')}</div>
                   </div>`;
               })
               .join('')}
-          </div>
-        </div>`;
-    }).join('')}`;
+            <div class="bestiary-floor">
+              <div class="section-label">👑 Act ${act + 1} Boss Pool</div>
+              <div class="bestiary-grid">${actBosses.map(renderBestiaryCard).join('')}</div>
+            </div>
+          </div>`;
+      })
+      .join('')}`;
 }
 
 function renderCamp(app: App): void {
@@ -484,6 +546,10 @@ function renderCamp(app: App): void {
   const totalRanks = totalUpgradeRanks(meta);
   const maxRanks = UPGRADES.reduce((s, u) => s + u.maxLevel, 0);
   const defeatedCount = MONSTERS.filter((m) => (meta.defeatedMonsters[m.id] ?? 0) > 0).length;
+  const act0Biomes = biomesForAct(0);
+  const selectedStart = meta.startBiomeId ?? 'random';
+  const vaultKnown =
+    meta.unlockedRelics.length + BOSS_RELICS.filter((id) => meta.discoveredRelics.includes(id)).length;
 
   app.screen.innerHTML = `
     <div class="screen-title">
@@ -518,6 +584,24 @@ function renderCamp(app: App): void {
           ).join('')}
         </div>
         <div class="muted" style="font-size:13px;margin-top:8px">${esc(selectedPreset.blurb)}</div>
+        <div class="section-label" style="margin:12px 0 6px">Act I Starting Biome</div>
+        <div class="chips biome-chips">
+          <button class="chip${selectedStart === 'random' ? ' selected' : ''}" data-start-biome="random" title="Roll either Catacombs or Sunken Conservatory">🎲 Random</button>
+          ${act0Biomes
+            .map(
+              (b) =>
+                `<button class="chip${selectedStart === b.id ? ' selected' : ''}" data-start-biome="${b.id}" title="${esc(b.aura.summary)}">${b.icon} ${esc(b.name)}</button>`,
+            )
+            .join('')}
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">
+          ${(() => {
+            const sb = selectedStart === 'random' ? undefined : act0Biomes.find((b) => b.id === selectedStart);
+            return sb
+              ? `${sb.aura.icon} <b>${esc(sb.aura.name)}:</b> ${esc(sb.aura.summary)}`
+              : 'Randomly rolls Catacombs of Cacophony or Sunken Conservatory.';
+          })()}
+        </div>
         <button class="btn primary big note-btn" data-descend style="margin-top:14px;width:100%">
           <span>⚔️ Descend into the Dungeon</span>
           <canvas class="mini-staff" width="96" height="64" data-mini-staff="descend"></canvas>
@@ -536,7 +620,7 @@ function renderCamp(app: App): void {
     <nav class="camp-tabs">
       <button class="camp-tab${campTab === 'heroes' ? ' active' : ''}" data-tab="heroes">🛡️ Heroes (${meta.unlockedClasses.length}/${HERO_CLASSES.length})</button>
       <button class="camp-tab${campTab === 'talents' ? ' active' : ''}" data-tab="talents">✨ Talents (${totalRanks}/${maxRanks})</button>
-      <button class="camp-tab${campTab === 'vault' ? ' active' : ''}" data-tab="vault">📦 Relic Vault (${meta.unlockedRelics.length}/${RELICS.length})</button>
+      <button class="camp-tab${campTab === 'vault' ? ' active' : ''}" data-tab="vault">📦 Relic Vault (${vaultKnown}/${RELICS.length})</button>
       <button class="camp-tab${campTab === 'bestiary' ? ' active' : ''}" data-tab="bestiary">📖 Bestiary (${defeatedCount}/${MONSTERS.length})</button>
     </nav>
 
@@ -601,6 +685,7 @@ function renderCamp(app: App): void {
       Date.now(),
       computeResonance(app.profile),
     );
+    unlockMetaAchievements(app);
     app.save();
     renderDungeon(app);
   };
@@ -609,6 +694,13 @@ function renderCamp(app: App): void {
   for (const btn of $$(app.screen, '[data-preset]')) {
     btn.addEventListener('click', () => {
       meta.presetId = btn.dataset.preset!;
+      app.save();
+      renderDungeon(app);
+    });
+  }
+  for (const btn of $$(app.screen, '[data-start-biome]')) {
+    btn.addEventListener('click', () => {
+      meta.startBiomeId = btn.dataset.startBiome as BiomeId | 'random';
       app.save();
       renderDungeon(app);
     });
@@ -683,7 +775,7 @@ function renderCamp(app: App): void {
 function nodeDetail(node: MapNode): { title: string; detail: string } {
   if ((node.type === 'fight' || node.type === 'elite' || node.type === 'boss') && node.monsterId) {
     const def = monsterById(node.monsterId);
-    const prefix = node.type === 'boss' ? 'Floor Boss' : node.type === 'elite' ? 'Elite Monster' : 'Battle';
+    const prefix = node.type === 'boss' ? 'Act Boss' : node.type === 'elite' ? 'Elite Monster' : 'Battle';
     return {
       title: def.name,
       detail: `${prefix} · ${def.hp} HP`,
@@ -697,7 +789,8 @@ function nodeDetail(node: MapNode): { title: string; detail: string } {
 }
 
 function renderActiveRun(app: App, run: RunState): void {
-  const floorDef = FLOORS[run.floor] ?? FLOORS[0];
+  const biome = runBiome(run);
+  const boss = runBoss(run);
   const hero = run.hero;
   const cls = heroClassById(run.classId);
   const availNodes = availableNodes(run);
@@ -709,7 +802,7 @@ function renderActiveRun(app: App, run: RunState): void {
   app.screen.innerHTML = `
     <div class="screen-title">
       <button class="back" data-home>← Home</button>
-      <h1>Floor ${run.floor + 1} / ${FLOOR_COUNT} · ${esc(floorDef.name)}</h1>
+      <h1>Act ${run.floor + 1} / ${FLOOR_COUNT} · ${biome.icon} ${esc(biome.name)}</h1>
       <button class="btn danger" data-abandon style="margin-left:auto">Abandon run</button>
     </div>
 
@@ -739,11 +832,27 @@ function renderActiveRun(app: App, run: RunState): void {
     </section>
 
     <div class="dungeon-spire-layout">
-      <section class="card dungeon-map-wrap">
+      <section class="card dungeon-map-wrap" data-biome="${biome.id}">
         ${renderMapSvg(run, availMap)}
       </section>
 
       <aside class="dungeon-side">
+        <section class="card biome-boss-card" data-biome="${biome.id}">
+          <canvas class="boss-preview-canvas" width="68" height="68" data-boss-preview="${boss.id}"></canvas>
+          <div class="biome-boss-info">
+            <div class="biome-aura-line">
+              <span>${biome.aura.icon} <b>${esc(biome.aura.name)}:</b></span>
+              <span class="muted">${esc(biome.aura.summary)}</span>
+            </div>
+            <div class="boss-target-row">
+              <span class="boss-kicker">${boss.bossIcon ?? '🐉'} Act ${run.floor + 1} Boss:</span>
+              <b>${esc(boss.name)}</b>
+              <span class="pill" style="font-size:10px;padding:1px 7px">❤️ ${boss.hp}</span>
+            </div>
+            ${boss.archetype ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(boss.archetype)}</div>` : ''}
+          </div>
+        </section>
+
         <section class="card midi-choice-panel">
           <div class="midi-panel-head">
             <div>
@@ -928,6 +1037,19 @@ function renderActiveRun(app: App, run: RunState): void {
     app.screen.querySelector<SVGElement>('.map-node.current');
   focusNode?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
+  const bossCanvas = app.screen.querySelector<HTMLCanvasElement>('[data-boss-preview]');
+  if (bossCanvas) {
+    renderSpriteCanvas(bossCanvas, (ctx, w, h) => {
+      drawMonster(ctx, boss.art, boss.palette, w * 0.5, h * 0.86, Math.min(w, h) * 0.64, {
+        t: 0,
+        windup: 0,
+        hurt: 0,
+        dying: 0,
+        crown: boss.crown,
+      });
+    });
+  }
+
   if (run.pendingReward) {
     showRewardModal(app, run, modalHost);
   } else if (run.shopStock) {
@@ -951,9 +1073,10 @@ function renderActiveRun(app: App, run: RunState): void {
 function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
   const width = 460;
   const rowStep = 62;
-  const padY = 46;
+  const padY = 54;
   const rowCount = run.map.rows.length;
   const height = padY * 2 + Math.max(1, rowCount - 1) * rowStep;
+  const boss = runBoss(run);
   const coords = (node: MapNode): [number, number] => [
     46 + node.x * (width - 92),
     height - padY - node.row * rowStep + (node.yJitter ?? 0) * rowStep,
@@ -1004,6 +1127,7 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
         .filter(Boolean)
         .join(' ');
       const r = node.type === 'boss' ? 24 : 17;
+      const icon = node.type === 'boss' ? (boss.bossIcon ?? NODE_ICON.boss) : NODE_ICON[node.type];
       const tip = node.monsterId
         ? `${NODE_LABEL[node.type]}: ${monsterById(node.monsterId).name}`
         : NODE_LABEL[node.type];
@@ -1011,8 +1135,9 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
         <g class="${cls}" data-node="${node.id}" data-type="${node.type}" transform="translate(${cx},${cy})">
           <title>${esc(tip)}</title>
           ${isAvail ? `<circle class="pulse-ring" r="${r + 6}" />` : ''}
+          ${node.type === 'boss' ? `<text class="map-boss-name" y="${-r - 10}" text-anchor="middle">${esc(boss.name)}</text>` : ''}
           <circle class="node-bg" r="${r}" />
-          <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 15}">${NODE_ICON[node.type]}</text>
+          <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 15}">${icon}</text>
           ${node.cleared ? `<text class="node-check" x="${r * 0.68}" y="${-r * 0.68}" text-anchor="middle" dominant-baseline="central">✓</text>` : ''}
           ${
             isAvail
@@ -1030,7 +1155,12 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
   const reward = run.pendingReward;
   if (!reward) return;
 
-  const finishClaim = (relicId: (typeof reward.relicChoices)[number] | null) => {
+  const finishClaim = (relicId: RelicId | null) => {
+    const current = run.currentNodeId ? nodeById(run, run.currentNodeId) : undefined;
+    if (current?.type === 'boss' && run.floor < FLOOR_COUNT - 1) {
+      showBiomePortalModal(app, run, host, relicId);
+      return;
+    }
     const res = claimReward(run, relicId, app.profile.dungeon);
     if (res === 'victory') {
       const resonance = computeResonance(app.profile);
@@ -1045,10 +1175,15 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
     }
   };
 
+  const titleText = reward.isBossReward ? `👑 ${esc(reward.title)}` : esc(reward.title);
+  const promptLead = reward.isBossReward
+    ? 'Claim one Boss Relic from the defeated tyrant’s chest:'
+    : 'Play the matching note (or click) to claim a relic:';
+
   host.innerHTML = `
-    <div class="overlay dungeon-modal">
+    <div class="overlay dungeon-modal${reward.isBossReward ? ' boss-modal' : ''}">
       <div class="panel">
-        <h2>${esc(reward.title)}</h2>
+        <h2>${titleText}</h2>
         <div class="reward-loot">
           ${reward.gold ? `<span class="pill">🪙 +${reward.gold} Gold</span>` : ''}
           ${reward.potion ? `<span class="pill">🧪 +1 Healing Potion</span>` : ''}
@@ -1056,7 +1191,7 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
         </div>
         ${
           reward.relicChoices.length
-            ? `<p class="muted">Play the matching note (or click) to claim a relic:</p>
+            ? `<p class="muted">${promptLead}</p>
                <div class="relic-choices">
                  ${reward.relicChoices
                    .map((id) => {
@@ -1107,12 +1242,77 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
   });
 }
 
+function showBiomePortalModal(
+  app: App,
+  run: RunState,
+  host: HTMLElement,
+  chosenRelicId: RelicId | null,
+): void {
+  const nextAct = run.floor + 1;
+  const biomes = biomesForAct(nextAct);
+  const pickedRelic = chosenRelicId ? relicById(chosenRelicId) : null;
+
+  host.innerHTML = `
+    <div class="overlay dungeon-modal portal-modal">
+      <div class="panel">
+        <div class="camp-class-kicker" style="margin:0 auto">Act ${nextAct + 1} Destination</div>
+        <h2>Choose Next Biome</h2>
+        ${
+          pickedRelic
+            ? `<div class="reward-loot"><span class="pill">Claimed ${pickedRelic.icon} ${esc(pickedRelic.name)}</span></div>`
+            : ''
+        }
+        <p class="muted">Step through a portal into Act ${nextAct + 1}. Play the matching note (or click) to enter:</p>
+        <div class="biome-portal-grid">
+          ${biomes
+            .map((b) => {
+              const bossNames = b.bosses.map((id) => monsterById(id).name).join(' · ');
+              return `
+                <button class="biome-portal-card" data-choose-biome="${b.id}" style="--biome-accent:${b.theme.mapAccent ?? '#f97316'}">
+                  <div class="portal-head">
+                    <span class="icon">${b.icon}</span>
+                    <div style="flex:1;min-width:0">
+                      <div class="name">${esc(b.name)}</div>
+                      <div class="desc">${esc(b.subtitle)}</div>
+                    </div>
+                    <canvas class="mini-staff" width="96" height="64" data-mini-staff="biome:${b.id}"></canvas>
+                  </div>
+                  <div class="portal-meta">
+                    <div>${b.aura.icon} <b>Aura · ${esc(b.aura.name)}:</b> ${esc(b.aura.summary)}</div>
+                    <div>👑 <b>Act Bosses:</b> ${esc(bossNames)}</div>
+                  </div>
+                </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="midi-feedback muted" data-midi-feedback>Play the matching note on your keyboard to descend.</div>
+      </div>
+    </div>`;
+
+  const entries: PromptEntry[] = [];
+  for (const btn of $$(host, '[data-choose-biome]')) {
+    const biomeId = btn.dataset.chooseBiome as BiomeId;
+    const enterBiome = () => {
+      app.audio.levelUp();
+      claimReward(run, chosenRelicId, app.profile.dungeon, biomeId);
+      unlockMetaAchievements(app);
+      app.save();
+      renderDungeon(app);
+    };
+    btn.addEventListener('click', enterBiome);
+    entries.push({ key: `biome:${biomeId}`, onSelect: enterBiome });
+  }
+
+  mountNoteChoices(app, host, run.difficulty, entries);
+}
+
 function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement): void {
   const meta = app.profile.dungeon;
-  const frac =
+  let frac =
     0.3 +
     (heroClassById(run.classId).id === 'bard' ? 0.1 : 0) +
     ((meta.upgrades.sanctuary ?? 0) > 0 ? 0.15 : 0);
+  if (run.hero.relics.includes('cursedKey')) frac = Math.max(0.15, frac - 0.1);
   const healAmt = Math.round(run.hero.maxHp * frac);
   const trainGain = 8 + ((meta.upgrades.sanctuary ?? 0) > 0 ? 4 : 0);
 
@@ -1378,7 +1578,14 @@ function unlockMetaAchievements(app: App): void {
     seed: null,
     timed: false,
   };
-  for (const id of ['dungeon-boss', 'dungeon-victory', 'dungeon-class-unlock', 'dungeon-talents-5']) {
+  for (const id of [
+    'dungeon-boss',
+    'dungeon-victory',
+    'dungeon-class-unlock',
+    'dungeon-talents-5',
+    'dungeon-explorer',
+    'dungeon-boss-hunter',
+  ]) {
     const a = achievementById(id);
     if (a && !app.profile.achievements[a.id] && a.check({ summary: dummySummary, spec: dummySpec, profile: app.profile })) {
       app.profile.achievements[a.id] = now;

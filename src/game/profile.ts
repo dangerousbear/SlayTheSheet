@@ -114,6 +114,8 @@ export function loadProfile(storage: KeyValueStorage): Profile {
           : [...fresh.dungeon.unlockedRelics],
         discoveredRelics: saved.dungeon?.discoveredRelics ? [...saved.dungeon.discoveredRelics] : [],
         defeatedMonsters: { ...saved.dungeon?.defeatedMonsters },
+        visitedBiomes: saved.dungeon?.visitedBiomes ? [...saved.dungeon.visitedBiomes] : [],
+        startBiomeId: saved.dungeon?.startBiomeId ?? fresh.dungeon.startBiomeId,
         activeRun: saved.dungeon?.activeRun ?? null,
       },
     };

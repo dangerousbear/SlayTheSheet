@@ -1,7 +1,7 @@
 import { FLOW_MAX, type GameSession, type HitJudgment } from '../game/session';
 import type { NoteEvent } from '../music/generator';
 import { diatonicIndex, ledgerLines, staffPosition } from '../music/theory';
-import type { MonsterInstance } from './monsters';
+import type { BiomeId, MonsterInstance, MonsterIntent } from './monsters';
 import type { RelicId } from './relics';
 import type { HeroState } from './run';
 
@@ -30,7 +30,10 @@ export function heroDamage(input: DamageInput): { damage: number; crit: boolean 
   const comboStep = input.relics.includes('crescendo') ? 0.2 : 0.1;
   dmg *= 1 + comboStep * (input.multiplier - 1);
   if (input.flow) dmg *= 2;
-  dmg *= input.damageMult * (input.relics.includes('sharpBlade') ? 1.2 : 1);
+  dmg *=
+    input.damageMult *
+    (input.relics.includes('sharpBlade') ? 1.2 : 1) *
+    (input.relics.includes('velvetBaton') ? 1.35 : 1);
   if (input.relics.includes('tempoCrown') && (input.hpFraction ?? 0) >= 0.8) dmg *= 1.3;
   if (input.armored && input.judgment === 'good') dmg *= 0.5;
   return { damage: Math.max(1, Math.round(dmg)), crit };
@@ -43,16 +46,20 @@ export function isHardEvent(event: NoteEvent): boolean {
 }
 
 export type CombatEvent =
-  | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment }
+  | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment; shieldDamage?: number }
   | { type: 'fury'; damage: number }
   | { type: 'monsterWindup' }
-  | { type: 'monsterAttack'; damage: number; blocked: number; enraged: number }
+  | { type: 'monsterAttack'; damage: number; blocked: number; enraged: number; hits?: number; intentName?: string }
+  | { type: 'monsterShield'; amount: number; intentName: string }
+  | { type: 'monsterBuff'; strength: number; intentName: string }
+  | { type: 'monsterCharge'; intentName: string }
+  | { type: 'shieldBreak' }
   | { type: 'enrage'; stacks: number }
   | { type: 'heal'; amount: number }
   | { type: 'shield'; amount: number }
   | { type: 'monsterHeal'; amount: number }
   | { type: 'revive' }
-  | { type: 'phase2' }
+  | { type: 'phase2'; title?: string }
   | { type: 'end'; outcome: 'victory' | 'defeat' };
 
 export interface CombatOptions {
@@ -61,16 +68,21 @@ export interface CombatOptions {
   flowGainMult?: number;
   startFlow?: number;
   startShield?: number;
+  biomeId?: BiomeId;
 }
 
 export class Combat {
   monsterHp: number;
+  monsterShield = 0;
+  monsterStrength = 0;
+  intentIndex = 0;
   attackTimerMs: number;
   enrage = 0;
   outcome: 'victory' | 'defeat' | null = null;
   windupSignaled = false;
   phase2 = false;
   wrongCount = 0;
+  readonly biomeId?: BiomeId;
 
   private readonly listeners: Array<(event: CombatEvent) => void> = [];
   private readonly unsubscribe: () => void;
@@ -81,8 +93,12 @@ export class Combat {
     readonly monster: MonsterInstance,
     private readonly opts: CombatOptions,
   ) {
+    this.biomeId = opts.biomeId;
     this.monsterHp = monster.maxHp;
-    this.attackTimerMs = monster.intervalMs;
+    if (opts.biomeId === 'conservatory') {
+      this.monsterShield = Math.max(8, Math.round(monster.maxHp * 0.12));
+    }
+    this.attackTimerMs = this.currentIntervalMs;
     this.hero.shield = Math.max(0, opts.startShield ?? 0);
     if (opts.startFlow && opts.startFlow > 0 && !session.flowActive) {
       session.flow = Math.min(FLOW_MAX, session.flow + opts.startFlow);
@@ -92,33 +108,36 @@ export class Combat {
       if (this.outcome) return;
       switch (event.type) {
         case 'hit': {
+          const biomeDamageMult = this.biomeId === 'volcano' ? 1.15 : 1;
+          const biomeCritBonus = this.biomeId === 'catacombs' ? 0.1 : this.biomeId === 'clockwork' ? 0.15 : 0;
           const { damage, crit } = heroDamage({
             judgment: event.judgment,
             noteCount: event.state.event.notes.length,
             hard: isHardEvent(event.state.event),
             multiplier: this.session.multiplier,
             flow: this.session.flowActive,
-            damageMult: this.opts.damageMult,
+            damageMult: this.opts.damageMult * biomeDamageMult,
             relics: this.hero.relics,
             armored: this.monster.def.traits.includes('armored'),
-            critBonus: this.opts.critBonus,
+            critBonus: (this.opts.critBonus ?? 0) + biomeCritBonus,
             hpFraction: this.hero.hp / this.hero.maxHp,
           });
-          this.monsterHp = Math.max(0, this.monsterHp - damage);
+          const shieldDamage = this.applyHeroDamage(damage, crit);
 
-          if (
-            this.opts.flowGainMult &&
-            this.opts.flowGainMult > 1 &&
-            event.judgment === 'perfect' &&
-            !this.session.flowActive
-          ) {
-            const extraFlow = Math.round(7 * (this.opts.flowGainMult - 1));
+          const effectiveFlowMult = (this.opts.flowGainMult ?? 1) + (this.biomeId === 'clockwork' ? 0.25 : 0);
+          if (effectiveFlowMult > 1 && event.judgment === 'perfect' && !this.session.flowActive) {
+            const extraFlow = Math.round(7 * (effectiveFlowMult - 1));
             this.session.flow = Math.min(FLOW_MAX, this.session.flow + extraFlow);
           }
 
           if (crit && this.hero.relics.includes('goldenClef')) {
             this.hero.gold += 2;
             if (!this.session.flowActive) this.session.flow = Math.min(FLOW_MAX, this.session.flow + 4);
+          }
+
+          if (crit && this.biomeId === 'astral') {
+            this.hero.shield = (this.hero.shield ?? 0) + 3;
+            this.emit({ type: 'shield', amount: 3 });
           }
 
           if (this.hero.relics.includes('metronomeShield') && this.session.combo > 0 && this.session.combo % 10 === 0) {
@@ -129,6 +148,14 @@ export class Combat {
           let healAmount = 0;
           if (event.judgment === 'perfect' && this.hero.relics.includes('healingHymn')) healAmount += 1;
           if (crit && this.hero.relics.includes('vampFang')) healAmount += 2;
+          if (this.biomeId === 'fungal' && this.session.combo > 0 && this.session.combo % 8 === 0) {
+            healAmount += 3;
+          }
+          if (this.hero.relics.includes('prismLens') && this.session.combo > 0 && this.session.combo % 5 === 0) {
+            healAmount += 4;
+            this.hero.shield = (this.hero.shield ?? 0) + 4;
+            this.emit({ type: 'shield', amount: 4 });
+          }
           if (healAmount > 0) {
             const gained = Math.min(this.hero.maxHp - this.hero.hp, healAmount);
             if (gained > 0) {
@@ -137,7 +164,13 @@ export class Combat {
             }
           }
 
-          this.emit({ type: 'heroStrike', damage, crit, judgment: event.judgment });
+          this.emit({
+            type: 'heroStrike',
+            damage,
+            crit,
+            judgment: event.judgment,
+            ...(shieldDamage > 0 ? { shieldDamage } : {}),
+          });
           this.checkVictoryOrPhase2();
           break;
         }
@@ -149,9 +182,11 @@ export class Combat {
           break;
         }
         case 'flowStart': {
-          const fraction = this.hero.relics.includes('furyPedal') ? 0.25 : 0.1;
+          const fraction =
+            (this.hero.relics.includes('furyPedal') ? 0.25 : 0.1) +
+            (this.hero.relics.includes('obsidianPedal') ? 0.1 : 0);
           const burst = Math.max(10, Math.round(this.monster.maxHp * fraction));
-          this.monsterHp = Math.max(0, this.monsterHp - burst);
+          this.applyHeroDamage(burst, false);
           this.emit({ type: 'fury', damage: burst });
           this.checkVictoryOrPhase2();
           break;
@@ -174,8 +209,31 @@ export class Combat {
     this.unsubscribe();
   }
 
-  private get currentIntervalMs(): number {
-    return this.phase2 ? Math.round(this.monster.intervalMs * 0.8) : this.monster.intervalMs;
+  get currentIntent(): MonsterIntent {
+    const intents = this.monster.def.intents;
+    if (intents && intents.length > 0) return intents[this.intentIndex % intents.length];
+    return { kind: 'attack', name: 'Strike', damageMult: 1 };
+  }
+
+  get projectedIntentDamage(): { perHit: number; hits: number; total: number } {
+    const intent = this.currentIntent;
+    const mult = intent.damageMult ?? 0;
+    if (mult <= 0) return { perHit: 0, hits: 0, total: 0 };
+    const rawPerHit =
+      (this.monster.damage * mult + this.monsterStrength) *
+      (1 + ENRAGE_STEP * this.enrage) *
+      (this.biomeId === 'volcano' ? 1.15 : 1);
+    let perHit = Math.round(rawPerHit);
+    if (this.hero.relics.includes('armorPlate')) perHit -= 3;
+    perHit = Math.max(1, perHit);
+    const hits = intent.kind === 'multiHit' ? (intent.hits ?? 2) : 1;
+    return { perHit, hits, total: perHit * hits };
+  }
+
+  get currentIntervalMs(): number {
+    const p2 = this.phase2 ? (this.monster.def.phase2?.speedMult ?? 0.8) : 1;
+    const intentMult = this.currentIntent.intervalMult ?? 1;
+    return Math.max(1, Math.round(this.monster.intervalMs * p2 * intentMult));
   }
 
   get attackProgress(): number {
@@ -198,29 +256,66 @@ export class Combat {
     }
 
     if (this.attackTimerMs <= 0) {
-      const enraged = this.enrage;
-      let dmg = Math.round(this.monster.damage * (1 + ENRAGE_STEP * enraged));
-      if (this.hero.relics.includes('armorPlate')) dmg -= 3;
-      dmg = Math.max(1, dmg);
+      const intent = this.currentIntent;
 
-      const currentShield = this.hero.shield ?? 0;
-      const blocked = Math.min(currentShield, dmg);
-      this.hero.shield = currentShield - blocked;
-      const hpDamage = dmg - blocked;
+      if ((intent.damageMult ?? 0) > 0) {
+        const enraged = this.enrage;
+        const { total, hits } = this.projectedIntentDamage;
+        const currentShield = this.hero.shield ?? 0;
+        const blocked = Math.min(currentShield, total);
+        this.hero.shield = currentShield - blocked;
+        const hpDamage = total - blocked;
 
-      this.hero.hp -= hpDamage;
-      this.enrage = 0;
-      this.emit({ type: 'monsterAttack', damage: hpDamage, blocked, enraged });
+        this.hero.hp -= hpDamage;
+        this.enrage = 0;
+        this.emit({
+          type: 'monsterAttack',
+          damage: hpDamage,
+          blocked,
+          enraged,
+          ...(hits > 1 ? { hits } : {}),
+          intentName: intent.name,
+        });
+      }
 
-      if (this.monster.def.traits.includes('regenerating') && this.monsterHp > 0 && this.monsterHp < this.monster.maxHp) {
-        const heal = Math.max(1, Math.round(this.monster.maxHp * 0.06));
-        const actual = Math.min(this.monster.maxHp - this.monsterHp, heal);
+      if (intent.shield && intent.shield > 0) {
+        this.monsterShield += intent.shield;
+        this.emit({ type: 'monsterShield', amount: intent.shield, intentName: intent.name });
+      }
+
+      if (intent.strength && intent.strength > 0) {
+        this.monsterStrength += intent.strength;
+        this.emit({ type: 'monsterBuff', strength: intent.strength, intentName: intent.name });
+      }
+
+      if (intent.heal && intent.heal > 0 && this.monsterHp > 0 && this.monsterHp < this.monster.maxHp) {
+        const actual = Math.min(this.monster.maxHp - this.monsterHp, intent.heal);
         if (actual > 0) {
           this.monsterHp += actual;
           this.emit({ type: 'monsterHeal', amount: actual });
         }
       }
 
+      if (intent.kind === 'charge' && (intent.damageMult ?? 0) <= 0) {
+        this.emit({ type: 'monsterCharge', intentName: intent.name });
+      }
+
+      let passiveHeal = 0;
+      if (this.monster.def.traits.includes('regenerating')) {
+        passiveHeal += Math.max(1, Math.round(this.monster.maxHp * 0.06));
+      }
+      if (this.biomeId === 'fungal') {
+        passiveHeal += Math.max(1, Math.round(this.monster.maxHp * 0.04));
+      }
+      if (passiveHeal > 0 && this.monsterHp > 0 && this.monsterHp < this.monster.maxHp) {
+        const actual = Math.min(this.monster.maxHp - this.monsterHp, passiveHeal);
+        if (actual > 0) {
+          this.monsterHp += actual;
+          this.emit({ type: 'monsterHeal', amount: actual });
+        }
+      }
+
+      this.intentIndex++;
       this.attackTimerMs = this.currentIntervalMs;
       this.windupSignaled = false;
 
@@ -237,6 +332,26 @@ export class Combat {
     }
   }
 
+  private applyHeroDamage(rawDamage: number, crit: boolean): number {
+    if (this.monsterShield > 0) {
+      const shieldMult = crit ? (this.hero.relics.includes('velvetBaton') ? 2.5 : 1.5) : 1;
+      const effective = Math.max(1, Math.round(rawDamage * shieldMult));
+      if (effective >= this.monsterShield) {
+        const dealtToShield = this.monsterShield;
+        const ratio = (effective - this.monsterShield) / effective;
+        const overflow = Math.round(rawDamage * ratio);
+        this.monsterShield = 0;
+        this.monsterHp = Math.max(0, this.monsterHp - overflow);
+        this.emit({ type: 'shieldBreak' });
+        return dealtToShield;
+      }
+      this.monsterShield -= effective;
+      return effective;
+    }
+    this.monsterHp = Math.max(0, this.monsterHp - rawDamage);
+    return 0;
+  }
+
   private checkVictoryOrPhase2(): void {
     if (this.monsterHp <= 0) {
       this.finish('victory');
@@ -244,8 +359,24 @@ export class Combat {
     }
     if (this.monster.def.tier === 'boss' && !this.phase2 && this.monsterHp <= this.monster.maxHp * 0.5) {
       this.phase2 = true;
+      const p2 = this.monster.def.phase2;
+      if (p2?.shield && p2.shield > 0) {
+        this.monsterShield += p2.shield;
+        this.emit({ type: 'monsterShield', amount: p2.shield, intentName: p2.title });
+      }
+      if (p2?.strength && p2.strength > 0) {
+        this.monsterStrength += p2.strength;
+        this.emit({ type: 'monsterBuff', strength: p2.strength, intentName: p2.title });
+      }
+      if (p2?.heal && p2.heal > 0 && this.monsterHp < this.monster.maxHp) {
+        const actual = Math.min(this.monster.maxHp - this.monsterHp, p2.heal);
+        if (actual > 0) {
+          this.monsterHp += actual;
+          this.emit({ type: 'monsterHeal', amount: actual });
+        }
+      }
       this.attackTimerMs = Math.min(this.attackTimerMs, this.currentIntervalMs);
-      this.emit({ type: 'phase2' });
+      this.emit({ type: 'phase2', ...(p2?.title ? { title: p2.title } : {}) });
     }
   }
 

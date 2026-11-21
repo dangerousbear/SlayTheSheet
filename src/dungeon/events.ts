@@ -1,5 +1,6 @@
 import type { Rng } from '../music/rng';
-import { RELICS, type RelicId, relicById } from './relics';
+import type { BiomeId } from './monsters';
+import { type RelicId, STANDARD_RELICS, relicById } from './relics';
 import type { HeroState } from './run';
 
 export interface EventChoice {
@@ -14,6 +15,7 @@ export interface DungeonEvent {
   readonly id: string;
   readonly title: string;
   readonly icon: string;
+  readonly biomes?: readonly BiomeId[];
   readonly description: string;
   readonly choices: readonly EventChoice[];
 }
@@ -24,12 +26,15 @@ function addRelicToHero(hero: HeroState, id: RelicId): void {
   if (id === 'heartyStew') {
     hero.maxHp += 20;
     hero.hp = Math.min(hero.maxHp, hero.hp + 20);
+  } else if (id === 'cursedKey') {
+    hero.maxHp += 25;
+    hero.hp = Math.min(hero.maxHp, hero.hp + 25);
   }
 }
 
 function grantRandomRelic(hero: HeroState, rng: Rng, allowedRelics?: readonly RelicId[]): string | null {
-  const source = allowedRelics ?? RELICS.map((r) => r.id);
-  const pool = source.filter((id) => !hero.relics.includes(id));
+  const source = allowedRelics ?? STANDARD_RELICS.map((r) => r.id);
+  const pool = source.filter((id) => !hero.relics.includes(id) && relicById(id).rarity !== 'boss');
   if (pool.length === 0) return null;
   const id = rng.pick(pool);
   addRelicToHero(hero, id);
@@ -260,7 +265,214 @@ export const EVENTS: readonly DungeonEvent[] = [
       },
     ],
   },
+  // Biome-specific events
+  {
+    id: 'ossuary-choir',
+    title: 'Ossuary Choir',
+    icon: '🕯️',
+    biomes: ['catacombs'],
+    description: 'Rows of gilded skulls hum a minor Requiem along a candlelit alcove.',
+    choices: [
+      {
+        id: 'offer-tribute',
+        label: 'Leave a gold offering',
+        detail: 'Spend 25 gold to gain a random relic.',
+        canChoose: (hero) => hero.gold >= 25,
+        apply: (hero, rng, allowedRelics) => {
+          hero.gold -= 25;
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
+          if (relic) return `The choir hums in approval and reveals ${relic}!`;
+          hero.maxHp += 12;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 12);
+          return 'Every skull resonates with vigor (+12 Max HP).';
+        },
+      },
+      {
+        id: 'plunder-candles',
+        label: 'Gather gilded wax & coins',
+        detail: 'Gain 30 gold.',
+        apply: (hero) => {
+          hero.gold += 30;
+          return 'You scoop 30 gold coins from the candle trays.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'frozen-harp',
+    title: 'Glacier Harp',
+    icon: '❄️',
+    biomes: ['conservatory'],
+    description: 'Strings of clear icicles span a frozen arch, vibrating with crystalline purity.',
+    choices: [
+      {
+        id: 'pluck-ice',
+        label: 'Pluck the crystal string',
+        detail: 'Take 8 damage (min 1 HP left) for +12 Max HP.',
+        apply: (hero) => {
+          const loss = Math.min(hero.hp - 1, 8);
+          hero.hp = Math.max(1, hero.hp - 8);
+          hero.maxHp += 12;
+          return `Frost bites your fingers (-${loss} HP), tempering your resolve (+12 Max HP)!`;
+        },
+      },
+      {
+        id: 'melt-tonic',
+        label: 'Warm an icy vial',
+        detail: 'Gain +1 Healing Potion (or +18 HP if belt is full).',
+        apply: (hero) => {
+          if (hero.potions < 3) {
+            hero.potions++;
+            return 'A glowing frost-tonic thaws inside the harp stand (+1 Potion)!';
+          }
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 18);
+          return `You drink the thawed cordial directly (+${hero.hp - before} HP).`;
+        },
+      },
+    ],
+  },
+  {
+    id: 'luminous-mycelium',
+    title: 'Luminous Mycelium',
+    icon: '🍄',
+    biomes: ['fungal'],
+    description: 'Huge lantern-caps drape the cavern ceiling, dripping sweet amber dew.',
+    choices: [
+      {
+        id: 'taste-dew',
+        label: 'Sip the amber dew',
+        detail: 'Heal 30% Max HP and gain +6 Max HP.',
+        apply: (hero) => {
+          hero.maxHp += 6;
+          const heal = Math.max(1, Math.round(hero.maxHp * 0.3));
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + heal);
+          return `Warm spores knit your wounds (+6 Max HP, +${hero.hp - before} HP).`;
+        },
+      },
+      {
+        id: 'harvest-spores',
+        label: 'Bottle glowing spores',
+        detail: 'Gain 35 gold from alchemical spores.',
+        apply: (hero) => {
+          hero.gold += 35;
+          return 'Rare bioluminescent dust fetches 35 gold in any spire market.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'brass-automaton',
+    title: 'Stalled Metronome Butler',
+    icon: '⚙️',
+    biomes: ['clockwork'],
+    description: 'A wind-up brass sentinel holds out a velvet cushion locked beneath ticking gears.',
+    choices: [
+      {
+        id: 'wind-spring',
+        label: 'Wind the master spring',
+        detail: 'Spend 30 gold to unlock the compartment for a relic.',
+        canChoose: (hero) => hero.gold >= 30,
+        apply: (hero, rng, allowedRelics) => {
+          hero.gold -= 30;
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
+          if (relic) return `With a crisp chime, the sentinel presents ${relic}!`;
+          hero.gold += 55;
+          return 'The vault yields 55 gold gears instead.';
+        },
+      },
+      {
+        id: 'salvage-gears',
+        label: 'Salvage spare springs',
+        detail: 'Gain 40 gold.',
+        apply: (hero) => {
+          hero.gold += 40;
+          return 'You pocket 40 gold worth of precision brass bearings.';
+        },
+      },
+    ],
+  },
+  {
+    id: 'obsidian-anvil',
+    title: 'Volcanic Tuning Anvil',
+    icon: '🌋',
+    biomes: ['volcano'],
+    description: 'Heat shimmers above a magma-forged anvil where fiery tuning forks glow white-hot.',
+    choices: [
+      {
+        id: 'forge-blood',
+        label: 'Temper in the forge',
+        detail: 'Lose 15 HP (min 1 HP left) to gain a random relic.',
+        apply: (hero, rng, allowedRelics) => {
+          const loss = Math.min(hero.hp - 1, 15);
+          hero.hp = Math.max(1, hero.hp - 15);
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
+          if (relic) return `You pull ${relic} straight from the glowing coals (-${loss} HP)!`;
+          hero.gold += 70;
+          return `You extract a bar of molten gold worth 70 gold (-${loss} HP).`;
+        },
+      },
+      {
+        id: 'rest-warmth',
+        label: 'Warm your hands by the coals',
+        detail: 'Heal 25 HP.',
+        apply: (hero) => {
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 25);
+          return `Steady volcanic warmth restores ${hero.hp - before} HP.`;
+        },
+      },
+    ],
+  },
+  {
+    id: 'starlight-astrolabe',
+    title: 'Celestial Astrolabe',
+    icon: '🌌',
+    biomes: ['astral'],
+    description: 'Spinning brass rings chart constellations across a floating treble staff.',
+    choices: [
+      {
+        id: 'align-rings',
+        label: 'Align the outer chord',
+        detail: '+12 Max HP and heal 18 HP.',
+        apply: (hero) => {
+          hero.maxHp += 12;
+          const before = hero.hp;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 18);
+          return `Starlight aligns your heartbeat (+12 Max HP, +${hero.hp - before} HP)!`;
+        },
+      },
+      {
+        id: 'wish-star',
+        label: 'Offer stardust & coin',
+        detail: 'Spend 35 gold to claim a random relic.',
+        canChoose: (hero) => hero.gold >= 35,
+        apply: (hero, rng, allowedRelics) => {
+          hero.gold -= 35;
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
+          if (relic) return `A shooting star drops ${relic} into your palm!`;
+          hero.maxHp += 15;
+          hero.hp = Math.min(hero.maxHp, hero.hp + 15);
+          return 'Every relic is yours already — gain +15 Max HP & heal 15 HP!';
+        },
+      },
+      {
+        id: 'collect-meteors',
+        label: 'Pocket fallen star-shards',
+        detail: 'Gain 45 gold.',
+        apply: (hero) => {
+          hero.gold += 45;
+          return 'Glittering meteor fragments worth 45 gold fill your satchel.';
+        },
+      },
+    ],
+  },
 ];
+
+export function eventsForBiome(biomeId: BiomeId): readonly DungeonEvent[] {
+  return EVENTS.filter((e) => !e.biomes || e.biomes.includes(biomeId));
+}
 
 export function eventById(id: string): DungeonEvent {
   return EVENTS.find((e) => e.id === id) ?? EVENTS[0];

@@ -3,6 +3,7 @@ import type { Profile } from './profile';
 import type { SessionSummary } from './summary';
 import { ALL_STAGES, totalStars } from './stages';
 import { totalUpgradeRanks } from '../dungeon/meta';
+import { MONSTERS } from '../dungeon/monsters';
 
 export interface AchievementContext {
   summary: SessionSummary;
@@ -203,6 +204,21 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     name: 'Constellation Seeker',
     description: 'Invest 5 total ranks in the Dungeon Talent Tree.',
     check: ({ profile }) => totalUpgradeRanks(profile.dungeon) >= 5,
+  },
+  {
+    id: 'dungeon-explorer',
+    icon: '🗺️',
+    name: 'Biome Explorer',
+    description: 'Visit 4 different Dungeon Biomes.',
+    check: ({ profile }) => (profile.dungeon.visitedBiomes?.length ?? 0) >= 4,
+  },
+  {
+    id: 'dungeon-boss-hunter',
+    icon: '🏆',
+    name: 'Master of Cadence',
+    description: 'Defeat 3 different Dungeon Bosses.',
+    check: ({ profile }) =>
+      MONSTERS.filter((m) => m.tier === 'boss' && (profile.dungeon.defeatedMonsters[m.id] ?? 0) > 0).length >= 3,
   },
 ];
 

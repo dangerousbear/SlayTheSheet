@@ -1,7 +1,7 @@
 import { heroClassById } from '../dungeon/classes';
 import { Combat, type CombatEvent } from '../dungeon/combat';
 import { syncMetaUnlocks } from '../dungeon/meta';
-import { FLOORS, instantiate, monsterById } from '../dungeon/monsters';
+import { instantiate, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
 import { computeResonance } from '../dungeon/resonance';
 import {
@@ -11,6 +11,7 @@ import {
   endRun,
   fightDifficulty,
   nodeById,
+  runBiome,
   timerScaleFor,
   usePotion,
 } from '../dungeon/run';
@@ -77,10 +78,10 @@ export class FightController {
     }
 
     const def = monsterById(node.monsterId);
-    const floor = FLOORS[run.floor] ?? FLOORS[0];
+    const biome = runBiome(run);
     this.spec = {
       kind: 'dungeon',
-      title: `Floor ${run.floor + 1} · ${def.name}`,
+      title: `Act ${run.floor + 1} · ${def.name}`,
       subtitle: def.taunt,
       difficulty: fightDifficulty(run, node),
       mode: 'wait',
@@ -98,7 +99,8 @@ export class FightController {
         <canvas class="battle"></canvas>
         <div class="fight-hud">
           <div class="hud-left">
-            <div class="fight-room">Floor ${run.floor + 1} · ${esc(floor.name)}</div>
+            <div class="fight-room">Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
+            <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
           </div>
           <div class="hud-right">
@@ -163,7 +165,7 @@ export class FightController {
       $(root, '.battle') as HTMLCanvasElement,
       this.combat,
       monster,
-      floor.theme,
+      biome.theme,
       run.classId,
     );
     this.battle.intro(def.tier === 'boss' ? `BOSS: ${def.name}` : `A wild ${def.name} appears!`, def.taunt);
@@ -367,6 +369,17 @@ export class FightController {
         break;
       case 'monsterAttack':
         audio.monsterAttack();
+        break;
+      case 'monsterShield':
+      case 'shieldBreak':
+        audio.shieldBlock();
+        break;
+      case 'monsterBuff':
+      case 'monsterCharge':
+        audio.monsterBuff();
+        break;
+      case 'phase2':
+        audio.bossPhase2();
         break;
       case 'heal':
         audio.heal();

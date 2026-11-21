@@ -249,7 +249,7 @@ export function drawMonster(
 
   switch (art) {
     case 'slime':
-      drawSlime(ctx, x, y, effSize, t, body, accent, eye);
+      drawSlime(ctx, x, y, effSize, t, body, accent, eye, crown);
       break;
     case 'bat':
       drawBat(ctx, x, y, effSize, t, body, accent, eye);
@@ -275,6 +275,24 @@ export function drawMonster(
     case 'dragon':
       drawDragon(ctx, x, y, effSize, t, body, accent, eye, crown);
       break;
+    case 'conductor':
+      drawConductor(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'glacier':
+      drawGlacier(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'hydra':
+      drawHydra(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'automaton':
+      drawAutomaton(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'bell':
+      drawBell(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'celestial':
+      drawCelestial(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
   }
 
   ctx.restore();
@@ -289,6 +307,7 @@ function drawSlime(
   body: string,
   accent: string,
   eye: string,
+  crown: boolean,
 ): void {
   const squash = 1 + Math.sin(t / 240) * 0.08;
   const w = s * 0.5 * squash;
@@ -325,6 +344,8 @@ function drawSlime(
   ctx.beginPath();
   ctx.arc(x - w * 0.1, y - h * 0.22, s * 0.08, 0.15, Math.PI - 0.15);
   ctx.stroke();
+
+  if (crown) drawCrown(ctx, x, y - h * 0.9, s * 0.3, s * 0.16);
 }
 
 function drawBat(
@@ -892,4 +913,554 @@ function drawDragon(
   }
 
   if (crown) drawCrown(ctx, x - s * 0.1, hy - s * 0.12, s * 0.22, s * 0.12);
+}
+
+function drawConductor(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const bob = Math.sin(t / 260) * s * 0.025;
+  const cy = y + bob;
+  const flutter = Math.sin(t / 210) * s * 0.04;
+
+  // Flowing velvet maestro cape
+  ctx.fillStyle = '#4c1d95';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.12, cy - s * 0.62);
+  ctx.quadraticCurveTo(x + s * 0.42, cy - s * 0.48, x + s * 0.44 + flutter, cy - s * 0.06);
+  ctx.lineTo(x + s * 0.08, cy - s * 0.14);
+  ctx.lineTo(x - s * 0.14, cy - s * 0.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Legs
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.048);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.1, cy - s * 0.24);
+  ctx.lineTo(x - s * 0.12, cy);
+  ctx.moveTo(x + s * 0.1, cy - s * 0.24);
+  ctx.lineTo(x + s * 0.12, cy);
+  ctx.stroke();
+
+  // Tuxedo / rib waistcoat
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.024);
+  ctx.fillStyle = '#1e1b4b';
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.19, cy - s * 0.62, s * 0.38, s * 0.4, s * 0.07);
+  ctx.fill();
+  ctx.stroke();
+
+  // Gold lapel & bone ribs
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(1.8, s * 0.026);
+  for (let i = 0; i < 3; i++) {
+    const ry = cy - s * (0.5 - i * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(x - s * 0.1, ry);
+    ctx.lineTo(x + s * 0.1, ry);
+    ctx.stroke();
+  }
+
+  // Conducting baton arm (left) with glowing baton arc
+  const wave = Math.sin(t / 170) * 0.36;
+  ctx.save();
+  ctx.translate(x - s * 0.18, cy - s * 0.52);
+  ctx.rotate(-0.35 + wave);
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.042);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-s * 0.24, s * 0.06);
+  ctx.stroke();
+  ctx.strokeStyle = '#fde68a';
+  ctx.lineWidth = Math.max(1.5, s * 0.024);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.24, s * 0.06);
+  ctx.lineTo(-s * 0.48, -s * 0.18);
+  ctx.stroke();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(-s * 0.48, -s * 0.18, s * 0.045, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Orbiting glowing eighth notes
+  for (let i = 0; i < 2; i++) {
+    const ny = cy - s * (0.58 + i * 0.2) + Math.sin(t / 280 + i * 2) * s * 0.05;
+    const nx = x + (i === 0 ? -0.44 : 0.36) * s;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.ellipse(nx, ny, s * 0.036, s * 0.026, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(nx + s * 0.022, ny - s * 0.1, s * 0.016, s * 0.1);
+  }
+
+  // Skull
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.024);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x, cy - s * 0.76, s * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillRect(x - s * 0.11, cy - s * 0.64, s * 0.22, s * 0.09);
+  ctx.strokeRect(x - s * 0.11, cy - s * 0.64, s * 0.22, s * 0.09);
+
+  for (const dx of [-0.08, 0.04]) {
+    ctx.fillStyle = '#0f0a1a';
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy - s * 0.76, s * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(x + s * dx - s * 0.01, cy - s * 0.76, s * 0.024, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, x, cy - s * 0.94, s * 0.3, s * 0.17);
+}
+
+function drawGlacier(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const bob = Math.sin(t / 340) * s * 0.022;
+  const cy = y + bob;
+
+  // Towering ice organ pipes rising behind shoulders
+  const pipeHeights = [0.28, 0.42, 0.5, 0.4, 0.26];
+  for (let i = 0; i < pipeHeights.length; i++) {
+    const px = x + (i - 2) * s * 0.11;
+    const ph = s * pipeHeights[i];
+    ctx.fillStyle = i % 2 === 0 ? accent : body;
+    ctx.beginPath();
+    ctx.moveTo(px - s * 0.04, cy - s * 0.56);
+    ctx.lineTo(px - s * 0.035, cy - s * 0.56 - ph);
+    ctx.lineTo(px, cy - s * 0.61 - ph);
+    ctx.lineTo(px + s * 0.035, cy - s * 0.56 - ph);
+    ctx.lineTo(px + s * 0.04, cy - s * 0.56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Faceted crystal body
+  const grad = ctx.createLinearGradient(x, cy - s * 0.78, x, cy);
+  grad.addColorStop(0, body);
+  grad.addColorStop(1, accent);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.3, cy - s * 0.58);
+  ctx.lineTo(x, cy - s * 0.74);
+  ctx.lineTo(x + s * 0.3, cy - s * 0.58);
+  ctx.lineTo(x + s * 0.24, cy - s * 0.12);
+  ctx.lineTo(x, cy - s * 0.02);
+  ctx.lineTo(x - s * 0.24, cy - s * 0.12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing frost core
+  const pulse = 0.7 + 0.3 * Math.sin(t / 240);
+  ctx.fillStyle = eye;
+  ctx.globalAlpha *= pulse;
+  ctx.beginPath();
+  ctx.moveTo(x, cy - s * 0.52);
+  ctx.lineTo(x + s * 0.1, cy - s * 0.38);
+  ctx.lineTo(x, cy - s * 0.24);
+  ctx.lineTo(x - s * 0.1, cy - s * 0.38);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha /= pulse;
+
+  // Floating icy fists
+  for (const dir of [-1, 1]) {
+    const fy = cy - s * 0.34 + Math.sin(t / 260 + dir) * s * 0.035;
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(x + dir * s * 0.32, fy - s * 0.12);
+    ctx.lineTo(x + dir * s * 0.48, fy);
+    ctx.lineTo(x + dir * s * 0.38, fy + s * 0.16);
+    ctx.lineTo(x + dir * s * 0.26, fy + s * 0.06);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Head & piercing ice eyes
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.16, cy - s * 0.78);
+  ctx.lineTo(x, cy - s * 0.94);
+  ctx.lineTo(x + s * 0.16, cy - s * 0.78);
+  ctx.lineTo(x + s * 0.12, cy - s * 0.64);
+  ctx.lineTo(x - s * 0.12, cy - s * 0.64);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#0c4a6e';
+  ctx.fillRect(x - s * 0.11, cy - s * 0.78, s * 0.2, s * 0.06);
+  ctx.fillStyle = eye;
+  ctx.fillRect(x - s * 0.09, cy - s * 0.77, s * 0.06, s * 0.04);
+  ctx.fillRect(x + s * 0.01, cy - s * 0.77, s * 0.06, s * 0.04);
+
+  if (crown) drawCrown(ctx, x, cy - s * 0.93, s * 0.24, s * 0.14);
+}
+
+function drawHydra(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const breathe = Math.sin(t / 300) * s * 0.025;
+  const cy = y + breathe;
+
+  // Bulbous mycelial trunk base
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.06, cy - s * 0.22, s * 0.32, s * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Spore spots on base
+  ctx.fillStyle = accent;
+  for (const [dx, dy, r] of [
+    [-0.08, -0.2, 0.05],
+    [0.14, -0.26, 0.045],
+    [0.24, -0.14, 0.04],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(x + s * dx, cy + s * dy, s * r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3 serpentine necks & snapping heads
+  const heads: Array<{ ox: number; hx: number; hy: number; phase: number; size: number }> = [
+    { ox: 0.14, hx: 0.22, hy: 0.74, phase: 2.1, size: 0.13 },
+    { ox: -0.08, hx: -0.3, hy: 0.62, phase: 0.9, size: 0.13 },
+    { ox: 0.02, hx: -0.05, hy: 0.84, phase: 0, size: 0.16 },
+  ];
+
+  for (const h of heads) {
+    const sway = Math.sin(t / 230 + h.phase) * s * 0.04;
+    const headX = x + s * h.hx + sway;
+    const headY = cy - s * h.hy + Math.cos(t / 260 + h.phase) * s * 0.025;
+
+    ctx.strokeStyle = body;
+    ctx.lineWidth = Math.max(3, s * 0.11);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + s * h.ox, cy - s * 0.32);
+    ctx.quadraticCurveTo(x + s * h.hx * 0.4, cy - s * h.hy * 0.68, headX, headY);
+    ctx.stroke();
+
+    // Fungal frill collar
+    ctx.strokeStyle = '#0f0a1a';
+    ctx.lineWidth = Math.max(1.5, s * 0.022);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.ellipse(headX + s * 0.04, headY + s * 0.03, s * h.size * 1.1, s * h.size * 0.7, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Snapping head facing left
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.roundRect(headX - s * h.size * 1.1, headY - s * h.size * 0.65, s * h.size * 1.8, s * h.size * 1.1, s * 0.04);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing eye & fangs
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(headX - s * h.size * 0.35, headY - s * h.size * 0.2, s * h.size * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(headX - s * h.size * 0.9, headY + s * h.size * 0.42);
+    ctx.lineTo(headX - s * h.size * 0.75, headY + s * h.size * 0.75);
+    ctx.lineTo(headX - s * h.size * 0.6, headY + s * h.size * 0.42);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, x - s * 0.05, cy - s * 0.94, s * 0.26, s * 0.14);
+}
+
+function drawAutomaton(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const cy = y + Math.sin(t / 320) * s * 0.015;
+
+  // Rotating shoulder cogwheels behind torso
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.translate(x + dir * s * 0.32, cy - s * 0.62);
+    ctx.rotate((dir * t) / 480);
+    ctx.fillStyle = '#78350f';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const rOuter = s * 0.16;
+      const rInner = s * 0.11;
+      ctx.lineTo(Math.cos(a) * rOuter, Math.sin(a) * rOuter);
+      ctx.lineTo(Math.cos(a + 0.18) * rInner, Math.sin(a + 0.18) * rInner);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Heavy brass legs
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(x - s * 0.2, cy - s * 0.22, s * 0.14, s * 0.22);
+  ctx.strokeRect(x - s * 0.2, cy - s * 0.22, s * 0.14, s * 0.22);
+  ctx.fillRect(x + s * 0.06, cy - s * 0.22, s * 0.14, s * 0.22);
+  ctx.strokeRect(x + s * 0.06, cy - s * 0.22, s * 0.14, s * 0.22);
+
+  // Brass chassis torso
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.28, cy - s * 0.72, s * 0.56, s * 0.52, s * 0.08);
+  ctx.fill();
+  ctx.stroke();
+
+  // Metronome chest window + swinging pendulum
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.15, cy - s * 0.62, s * 0.3, s * 0.32, s * 0.05);
+  ctx.fill();
+  ctx.stroke();
+
+  const swing = Math.sin(t / 240) * 0.55;
+  ctx.save();
+  ctx.translate(x, cy - s * 0.34);
+  ctx.rotate(swing);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(2, s * 0.028);
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -s * 0.22);
+  ctx.stroke();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.16, s * 0.04, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Heavy piston forearms
+  ctx.strokeStyle = '#0f0a1a';
+  ctx.lineWidth = Math.max(1.5, s * 0.024);
+  for (const dir of [-1, 1]) {
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.roundRect(x + dir * s * 0.3, cy - s * 0.56, s * 0.14 * dir, s * 0.3, s * 0.04);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Helmet & glowing amber visor
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.16, cy - s * 0.9, s * 0.32, s * 0.2, s * 0.06);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(x - s * 0.12, cy - s * 0.83, s * 0.22, s * 0.07);
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.03, cy - s * 0.795, s * 0.032, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (crown) drawCrown(ctx, x, cy - s * 0.9, s * 0.26, s * 0.14);
+}
+
+function drawBell(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const hover = Math.sin(t / 280) * s * 0.045;
+  const tilt = Math.sin(t / 360) * 0.06;
+  const cy = y - s * 0.08 + hover;
+
+  ctx.save();
+  ctx.translate(x, cy - s * 0.52);
+  ctx.rotate(tilt);
+
+  // Halo ring behind bell
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(1.8, s * 0.025);
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.36, Math.PI * 0.85, Math.PI * 2.15);
+  ctx.stroke();
+
+  // Swinging iron clapper below bell mouth
+  const clapperAngle = Math.sin(t / 200) * 0.25;
+  ctx.save();
+  ctx.rotate(clapperAngle);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = Math.max(2, s * 0.04);
+  ctx.beginPath();
+  ctx.moveTo(0, s * 0.22);
+  ctx.lineTo(0, s * 0.42);
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(0, s * 0.42, s * 0.07, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Cathedral bronze bell body
+  const grad = ctx.createLinearGradient(-s * 0.34, 0, s * 0.34, 0);
+  grad.addColorStop(0, body);
+  grad.addColorStop(0.45, '#b45309');
+  grad.addColorStop(1, body);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.18, -s * 0.28);
+  ctx.quadraticCurveTo(-s * 0.26, -s * 0.02, -s * 0.36, s * 0.28);
+  ctx.lineTo(s * 0.36, s * 0.28);
+  ctx.quadraticCurveTo(s * 0.26, -s * 0.02, s * 0.18, -s * 0.28);
+  ctx.arc(0, -s * 0.28, s * 0.18, 0, Math.PI, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Cracked glowing rune & glaring bell eyes
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = Math.max(1.8, s * 0.026);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.04, -s * 0.26);
+  ctx.lineTo(-s * 0.1, -s * 0.08);
+  ctx.lineTo(-s * 0.02, s * 0.08);
+  ctx.stroke();
+
+  for (const dx of [-0.1, 0.06]) {
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.ellipse(s * dx, -s * 0.08, s * 0.045, s * 0.055, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (crown) drawCrown(ctx, 0, -s * 0.44, s * 0.24, s * 0.14);
+  ctx.restore();
+}
+
+function drawCelestial(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const hover = Math.sin(t / 300) * s * 0.05;
+  const cx = x;
+  const cy = y - s * 0.5 + hover;
+
+  // Rotating orbital harmonic rings
+  for (const [rx, ry, tilt] of [
+    [0.46, 0.16, t / 900],
+    [0.42, 0.15, -t / 700 + 1.1],
+  ]) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(tilt);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(1.5, s * 0.022);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, s * rx, s * ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4 luminous cosmic wings
+  const beat = Math.sin(t / 240) * 0.12;
+  for (const dir of [-1, 1]) {
+    for (const row of [-1, 1]) {
+      ctx.save();
+      ctx.translate(cx + dir * s * 0.1, cy + row * s * 0.06);
+      ctx.rotate(dir * (row * -0.25 + beat));
+      ctx.fillStyle = row < 0 ? body : accent;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(dir * s * 0.36, -s * 0.22, dir * s * 0.46, s * 0.02);
+      ctx.quadraticCurveTo(dir * s * 0.24, s * 0.1, 0, s * 0.04);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Diamond seraph core
+  const grad = ctx.createRadialGradient(cx, cy, s * 0.02, cx, cy, s * 0.22);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.5, body);
+  grad.addColorStop(1, accent);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - s * 0.28);
+  ctx.lineTo(cx + s * 0.18, cy);
+  ctx.lineTo(cx, cy + s * 0.32);
+  ctx.lineTo(cx - s * 0.18, cy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Radiant central eye
+  ctx.fillStyle = '#0f0a1a';
+  ctx.beginPath();
+  ctx.ellipse(cx - s * 0.02, cy - s * 0.02, s * 0.085, s * 0.055, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(cx - s * 0.03, cy - s * 0.02, s * 0.038, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (crown) drawCrown(ctx, cx, cy - s * 0.3, s * 0.24, s * 0.14);
 }

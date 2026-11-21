@@ -297,6 +297,27 @@ export class AudioEngine {
     [440, 554, 659, 880].forEach((f, i) => this.tone(f, now + i * 0.04, 0.35, 0.06, 'triangle'));
   }
 
+  shieldBlock(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    this.tone(1175, now, 0.14, 0.055, 'triangle');
+    this.tone(1760, now + 0.03, 0.16, 0.04, 'sine');
+  }
+
+  monsterBuff(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    [220, 262, 330].forEach((f, i) => this.tone(f, now + i * 0.07, 0.24, 0.055, 'sawtooth'));
+  }
+
+  bossPhase2(): void {
+    const now = this.sfx();
+    if (now === null) return;
+    this.tone(147, now, 0.45, 0.08, 'sawtooth');
+    this.tone(220, now + 0.04, 0.45, 0.07, 'sawtooth');
+    [587, 880, 1175].forEach((f, i) => this.tone(f, now + 0.12 + i * 0.06, 0.35, 0.045, 'triangle'));
+  }
+
   private noiseBuffer(): AudioBuffer {
     if (this.noise) return this.noise;
     const ctx = this.ctx!;
