@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InputHub } from '../input/inputHub';
 import { cloneSettings, presetById } from './difficulty';
-import { NoteChoiceController, matchesPrompt, pickPromptNotes } from './notePrompt';
+import { NoteChoiceController, matchesPrompt, pickBattleStartNotes, pickPromptNotes } from './notePrompt';
 import { createRng } from './rng';
+import { diatonicIndex, keyByName } from './theory';
 
 describe('pickPromptNotes', () => {
   it('picks unique notes within difficulty range and falls back cleanly if count exceeds range', () => {
@@ -118,5 +119,68 @@ describe('NoteChoiceController', () => {
     const prompt = pickPromptNotes(presetById('beginner').settings, 1, createRng(5))[0];
     expect(matchesPrompt(prompt, prompt.midi + 12, false)).toBe(false);
     expect(matchesPrompt(prompt, prompt.midi + 12, true)).toBe(true);
+  });
+});
+
+describe('pickBattleStartNotes', () => {
+  it('always returns at least one bass (F clef) and one treble (G clef) note across presets and constrained keyboards', () => {
+    for (const preset of ['beginner', 'easy', 'medium', 'hard'] as const) {
+      const settings = presetById(preset).settings;
+      const notes = pickBattleStartNotes(settings, createRng(42));
+      expect(notes.some((n) => n.clef === 'bass')).toBe(true);
+      expect(notes.some((n) => n.clef === 'treble')).toBe(true);
+    }
+
+    const trebleOnly = { ...presetById('easy').settings, clefMode: 'treble' as const };
+    const narrow = pickBattleStartNotes(trebleOnly, createRng(99), {
+      pianoRange: [48, 84],
+    });
+    expect(narrow.some((n) => n.clef === 'bass' && n.midi < 60)).toBe(true);
+    expect(narrow.some((n) => n.clef === 'treble' && n.midi >= 60)).toBe(true);
+
+    const compactKb = { ...presetById('beginner').settings, keyboardRange: [55, 72] as [number, number] };
+    const compactNotes = pickBattleStartNotes(compactKb, createRng(7));
+    expect(compactNotes.some((n) => n.clef === 'bass')).toBe(true);
+    expect(compactNotes.some((n) => n.clef === 'treble')).toBe(true);
+    for (const n of compactNotes) {
+      expect(n.midi).toBeGreaterThanOrEqual(55);
+      expect(n.midi).toBeLessThanOrEqual(72);
+    }
+  });
+
+  it('prints accidentals relative to the battle key signature rather than repeating key flats/sharps', () => {
+    const gMajor = keyByName('G');
+    const base = { ...presetById('easy').settings, accidentalChance: 0 };
+    let sawFSharp = false;
+    for (let seed = 1; seed <= 30; seed++) {
+      const notes = pickBattleStartNotes(base, createRng(seed), { key: gMajor });
+      for (const n of notes) {
+        if (n.pitch.step === 3) {
+          expect(n.pitch.alter).toBe(1);
+          expect(n.accidental).toBeNull();
+          sawFSharp = true;
+        }
+      }
+    }
+    expect(sawFSharp).toBe(true);
+
+    const chromatic = pickBattleStartNotes({ ...base, accidentalChance: 1 }, createRng(15), { key: gMajor });
+    expect(chromatic.some((n) => n.accidental !== null)).toBe(true);
+  });
+
+  it('deduplicates pitch classes when acceptAnyOctave is true and adds a non-colliding chord tone on harder fights', () => {
+    const chordSettings = { ...presetById('medium').settings, chordChance: 0.25, maxChordSize: 2 as const };
+    const notes = pickBattleStartNotes(chordSettings, createRng(12), {
+      key: keyByName('F'),
+      acceptAnyOctave: true,
+    });
+    expect(notes).toHaveLength(3);
+    const pcs = notes.map((n) => ((n.midi % 12) + 12) % 12);
+    expect(new Set(pcs).size).toBe(notes.length);
+
+    const trebles = notes.filter((n) => n.clef === 'treble');
+    expect(trebles).toHaveLength(2);
+    const spacing = Math.abs(diatonicIndex(trebles[1].pitch) - diatonicIndex(trebles[0].pitch));
+    expect(spacing).toBeGreaterThanOrEqual(2);
   });
 });

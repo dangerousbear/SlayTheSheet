@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
 import type { MusicSource, NoteEvent } from '../music/generator';
 import { keyByName, spellMidi } from '../music/theory';
-import { BattleReadyGate, CLEF_SPLIT_MIDI, Combat, type CombatEvent, heroDamage, isHardEvent } from './combat';
+import { BattleReadyGate, Combat, type CombatEvent, heroDamage, isHardEvent } from './combat';
 import { instantiate, monsterById } from './monsters';
 import type { HeroState } from './run';
+import type { NotePrompt } from '../music/notePrompt';
 
 function source(entries: [number, number, ...number[]][], opts: { accidental?: boolean } = {}): MusicSource {
   const events: NoteEvent[] = entries.map(([beat, duration, ...midis], i) => ({
@@ -271,37 +272,36 @@ describe('Combat', () => {
     combat.destroy();
   });
 
-  it('requires one F-clef and one G-clef note after the initial grace window to ready a battle', () => {
-    expect(CLEF_SPLIT_MIDI).toBe(60);
-    const gate = new BattleReadyGate();
+  it('validates generated F-clef and G-clef staging prompts after the initial grace window', () => {
+    const prompts: NotePrompt[] = [
+      { pitch: spellMidi(48), midi: 48, clef: 'bass', accidental: null },
+      { pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null },
+      { pitch: spellMidi(67), midi: 67, clef: 'treble', accidental: null },
+    ];
+    const gate = new BattleReadyGate(prompts, false, 250);
 
     // During initial 250ms grace period, lingering map-navigation notes are ignored
     gate.advance(100);
-    expect(gate.noteOn(48)).toBe(false);
-    expect(gate.hasBass).toBe(false);
+    expect(gate.noteOn(48)).toEqual({ outcome: 'ignored', matchedIndex: null, ready: false });
+    expect(gate.matchedCount).toBe(0);
+
+    // Wrong note rejects cleanly without advancing readiness
+    gate.advance(150);
+    expect(gate.noteOn(62)).toEqual({ outcome: 'wrong', matchedIndex: null, ready: false });
     expect(gate.ready).toBe(false);
 
-    // After grace, repeated notes in the same clef still wait for the other clef
-    gate.advance(150);
-    expect(gate.noteOn(48)).toBe(false);
-    expect(gate.noteOn(55)).toBe(false);
-    expect(gate.hasBass).toBe(true);
-    expect(gate.bassNote).toBe(48);
-    expect(gate.hasTreble).toBe(false);
-
-    // Middle C (60) satisfies G clef and completes the gate once
-    expect(gate.noteOn(60)).toBe(true);
+    // Prompts can be matched in any order; re-striking an already-matched note returns 'already'
+    expect(gate.noteOn(64)).toEqual({ outcome: 'matched', matchedIndex: 1, ready: false });
+    expect(gate.noteOn(64)).toEqual({ outcome: 'already', matchedIndex: null, ready: false });
+    expect(gate.noteOn(48)).toEqual({ outcome: 'matched', matchedIndex: 0, ready: false });
+    expect(gate.noteOn(67)).toEqual({ outcome: 'matched', matchedIndex: 2, ready: true });
     expect(gate.ready).toBe(true);
-    expect(gate.trebleNote).toBe(60);
-    expect(gate.noteOn(64)).toBe(false);
+    expect(gate.noteOn(60)).toEqual({ outcome: 'ignored', matchedIndex: null, ready: true });
 
-    // Works in reverse order (G clef first, then F clef) and honors custom split thresholds
-    const trebleFirst = new BattleReadyGate(65, 250);
-    trebleFirst.advance(300);
-    expect(trebleFirst.noteOn(67)).toBe(false);
-    expect(trebleFirst.hasTreble).toBe(true);
-    expect(trebleFirst.hasBass).toBe(false);
-    expect(trebleFirst.noteOn(60)).toBe(true);
-    expect(trebleFirst.ready).toBe(true);
+    // Supports octave-agnostic matching when enabled
+    const anyOctave = new BattleReadyGate(prompts.slice(0, 2), true, 250);
+    anyOctave.advance(300);
+    expect(anyOctave.noteOn(60)).toEqual({ outcome: 'matched', matchedIndex: 0, ready: false });
+    expect(anyOctave.noteOn(52)).toEqual({ outcome: 'matched', matchedIndex: 1, ready: true });
   });
 });

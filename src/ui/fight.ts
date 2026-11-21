@@ -1,5 +1,5 @@
 import { heroClassById } from '../dungeon/classes';
-import { BattleReadyGate, CLEF_SPLIT_MIDI, Combat, type CombatEvent } from '../dungeon/combat';
+import { BattleReadyGate, Combat, type CombatEvent } from '../dungeon/combat';
 import { syncMetaUnlocks } from '../dungeon/meta';
 import { instantiate, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
@@ -25,11 +25,11 @@ import { FLOW_DURATION_MS, FLOW_MAX, GameSession, type SessionEvent } from '../g
 import { summarizeSession } from '../game/summary';
 import { KEYBOARD_HELP } from '../input/keyboard';
 import { MusicGenerator } from '../music/generator';
-import { NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
+import { NoteChoiceController, type NotePrompt, pickBattleStartNotes, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
-import { describeKeySignature, midiLabel } from '../music/theory';
+import { type KeySignature, describeKeySignature, midiLabel } from '../music/theory';
 import { BattleRenderer } from '../render/battle';
-import { hydrateMiniStaves } from '../render/miniStaff';
+import { hydrateMiniStaves, renderMiniGrandStaff } from '../render/miniStaff';
 import { GameRenderer, type RenderOptions, pianoRangeFor } from '../render/renderer';
 import type { App } from './app';
 import { $, esc } from './html';
@@ -46,6 +46,7 @@ export class FightController {
   private readonly battle!: BattleRenderer;
   private readonly renderOpts!: RenderOptions;
   private readonly readyGate!: BattleReadyGate;
+  private readonly startKey!: KeySignature;
   private readonly el!: {
     game: HTMLElement;
     mult: HTMLElement;
@@ -56,8 +57,8 @@ export class FightController {
     bpmChip: HTMLElement;
     countdown: HTMLElement;
     stagingPrompt: HTMLElement;
-    readyBass: HTMLElement;
-    readyTreble: HTMLElement;
+    readyStaff: HTMLCanvasElement;
+    readyFeedback: HTMLElement;
     countdownDigit: HTMLElement;
     pause: HTMLElement;
   };
@@ -66,6 +67,8 @@ export class FightController {
   private lastFrame = 0;
   private endTimer = 0;
   private countdownTimer = 0;
+  private readyWrongTimer = 0;
+  private readyLabelsShown = false;
   private phase: 'staging' | 'countdown' | 'active' = 'staging';
   private paused = false;
   private lastMultiplier = 1;
@@ -118,12 +121,15 @@ export class FightController {
     );
 
     const pianoRange = pianoRangeFor(this.spec.difficulty);
-    const [lowMidi, highMidi] = pianoRange;
-    const splitMidi =
-      lowMidi < CLEF_SPLIT_MIDI && highMidi >= CLEF_SPLIT_MIDI
-        ? CLEF_SPLIT_MIDI
-        : Math.ceil((lowMidi + highMidi) / 2);
-    this.readyGate = new BattleReadyGate(splitMidi);
+    this.startKey = generator.key;
+    this.readyLabelsShown = settings.noteNames === 'always';
+    const startPrompts = pickBattleStartNotes(this.spec.difficulty, createRng(randomSeed()), {
+      key: this.startKey,
+      acceptAnyOctave: settings.acceptAnyOctave,
+      weakness,
+      pianoRange,
+    });
+    this.readyGate = new BattleReadyGate(startPrompts, settings.acceptAnyOctave, 250);
 
     const bh = battleHeight();
     root.innerHTML = `
@@ -163,11 +169,9 @@ export class FightController {
             </div>
           </div>
           <div class="battle-ready-box" data-staging-prompt>
-            <div class="ready-instruction">Play at least one <b>F clef</b> and one <b>G clef</b> note to clear the fog &amp; begin</div>
-            <div class="ready-clefs">
-              <span class="ready-clef-pill" data-ready-bass>𝄢 F Clef (&lt; ${esc(midiLabel(splitMidi))})</span>
-              <span class="ready-clef-pill" data-ready-treble>𝄞 G Clef (≥ ${esc(midiLabel(splitMidi))})</span>
-            </div>
+            <div class="ready-instruction">Play these notes to clear the fog &amp; begin</div>
+            <canvas class="mini-grand-staff" width="210" height="132" data-ready-staff data-ready-midis="${startPrompts.map((p) => p.midi).join(',')}"></canvas>
+            <div class="ready-feedback" data-ready-feedback>Play together or one at a time · 0 / ${startPrompts.length}</div>
             <div class="ready-subhint">Computer keys: Z / X shifts octave · or click piano keys below</div>
           </div>
           <div class="countdown-digit hidden" data-countdown-digit></div>
@@ -200,11 +204,12 @@ export class FightController {
       bpmChip: $(root, '[data-fight-bpm]'),
       countdown: $(root, '[data-battle-countdown]'),
       stagingPrompt: $(root, '[data-staging-prompt]'),
-      readyBass: $(root, '[data-ready-bass]'),
-      readyTreble: $(root, '[data-ready-treble]'),
+      readyStaff: $(root, '[data-ready-staff]') as HTMLCanvasElement,
+      readyFeedback: $(root, '[data-ready-feedback]'),
       countdownDigit: $(root, '[data-countdown-digit]'),
       pause: $(root, '[data-pause-menu]'),
     };
+    this.renderReadyStaff();
 
     const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon));
     const resonance = computeResonance(app.profile);
@@ -248,9 +253,7 @@ export class FightController {
         noteOn: (e) => {
           if (this.paused || this.combat.outcome !== null) return;
           if (this.phase === 'staging') {
-            const completed = this.readyGate.noteOn(e.midi);
-            this.updateReadyPrompt();
-            if (completed) this.beginCountdown();
+            this.handleStagingNote(e.midi);
             return;
           }
           this.session.noteOn(e.midi);
@@ -320,6 +323,7 @@ export class FightController {
     cancelAnimationFrame(this.raf);
     clearTimeout(this.endTimer);
     clearTimeout(this.countdownTimer);
+    clearTimeout(this.readyWrongTimer);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
     for (const unsubscribe of this.unsubscribers) unsubscribe();
@@ -396,22 +400,48 @@ export class FightController {
     );
   }
 
+  private renderReadyStaff(wrongFlash = false): void {
+    renderMiniGrandStaff(this.el.readyStaff, this.readyGate.prompts, {
+      key: this.startKey,
+      matchedIndices: this.readyGate.matchedSet,
+      wrongFlash,
+      showLabel: this.readyLabelsShown,
+    });
+  }
+
+  private handleStagingNote(midi: number): void {
+    const res = this.readyGate.noteOn(midi);
+    if (res.outcome === 'ignored' || res.outcome === 'already') return;
+    if (res.outcome === 'matched') {
+      clearTimeout(this.readyWrongTimer);
+      this.renderReadyStaff(false);
+      this.el.readyFeedback.textContent = `✓ ${this.readyGate.matchedCount} / ${this.readyGate.prompts.length} matched`;
+      this.el.readyFeedback.classList.add('matched');
+      this.el.readyFeedback.classList.remove('wrong');
+      if (res.ready) this.beginCountdown();
+      return;
+    }
+    this.app.audio.wrong();
+    if (this.app.profile.settings.noteNames === 'mistakes') {
+      this.readyLabelsShown = true;
+    }
+    this.renderReadyStaff(true);
+    this.el.readyFeedback.textContent = `Played ${midiLabel(midi)} — play the shown notes`;
+    this.el.readyFeedback.classList.remove('matched');
+    this.el.readyFeedback.classList.add('wrong');
+    clearTimeout(this.readyWrongTimer);
+    this.readyWrongTimer = window.setTimeout(() => {
+      if (!this.destroyed && this.phase === 'staging') this.renderReadyStaff(false);
+    }, 350);
+  }
+
   private beginCountdown(): void {
     if (this.phase !== 'staging') return;
+    clearTimeout(this.readyWrongTimer);
     this.phase = 'countdown';
     this.renderOpts.fogNotes = false;
     this.el.stagingPrompt.classList.add('hidden');
     this.el.countdownDigit.classList.remove('hidden');
-  }
-
-  private updateReadyPrompt(): void {
-    const { bassNote, trebleNote, splitMidi } = this.readyGate;
-    this.el.readyBass.classList.toggle('done', bassNote !== null);
-    this.el.readyBass.textContent =
-      bassNote !== null ? `✓ 𝄢 F Clef · ${midiLabel(bassNote)}` : `𝄢 F Clef (< ${midiLabel(splitMidi)})`;
-    this.el.readyTreble.classList.toggle('done', trebleNote !== null);
-    this.el.readyTreble.textContent =
-      trebleNote !== null ? `✓ 𝄞 G Clef · ${midiLabel(trebleNote)}` : `𝄞 G Clef (≥ ${midiLabel(splitMidi)})`;
   }
 
   private readonly frame = (now: number): void => {

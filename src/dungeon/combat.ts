@@ -1,5 +1,6 @@
 import { FLOW_MAX, type GameSession, type HitJudgment } from '../game/session';
 import type { NoteEvent } from '../music/generator';
+import { matchesPrompt, type NotePrompt } from '../music/notePrompt';
 import { diatonicIndex, ledgerLines, staffPosition } from '../music/theory';
 import type { BiomeId, MonsterInstance, MonsterIntent } from './monsters';
 import type { RelicId } from './relics';
@@ -9,20 +10,24 @@ export const BASE_DAMAGE: Record<HitJudgment, number> = { perfect: 10, great: 7,
 export const WINDUP_MS = 1500;
 export const MAX_ENRAGE = 4;
 export const ENRAGE_STEP = 0.25;
-/** Middle C separates F clef (< 60) and G clef (>= 60) during pre-battle staging. */
-export const CLEF_SPLIT_MIDI = 60;
+
+export interface BattleReadyResult {
+  outcome: 'ignored' | 'matched' | 'already' | 'wrong';
+  matchedIndex: number | null;
+  ready: boolean;
+}
 
 /**
- * Requires the player to strike at least one F-clef (bass) note and one
- * G-clef (treble) note before clearing pre-battle fog and starting the fight.
+ * Requires the player to play the generated grand-staff prompt notes (at least one
+ * F-clef note and one G-clef note) before clearing pre-battle fog and starting the fight.
  */
 export class BattleReadyGate {
   private elapsedMs = 0;
-  private bassMidi: number | null = null;
-  private trebleMidi: number | null = null;
+  private readonly matched = new Set<number>();
 
   constructor(
-    readonly splitMidi = CLEF_SPLIT_MIDI,
+    readonly prompts: readonly NotePrompt[],
+    readonly acceptAnyOctave = false,
     readonly graceMs = 250,
   ) {}
 
@@ -30,35 +35,33 @@ export class BattleReadyGate {
     this.elapsedMs += Math.max(0, dtMs);
   }
 
-  get hasBass(): boolean {
-    return this.bassMidi !== null;
+  get matchedSet(): ReadonlySet<number> {
+    return this.matched;
   }
 
-  get hasTreble(): boolean {
-    return this.trebleMidi !== null;
-  }
-
-  get bassNote(): number | null {
-    return this.bassMidi;
-  }
-
-  get trebleNote(): number | null {
-    return this.trebleMidi;
+  get matchedCount(): number {
+    return this.matched.size;
   }
 
   get ready(): boolean {
-    return this.bassMidi !== null && this.trebleMidi !== null;
+    return this.prompts.length > 0 && this.matched.size === this.prompts.length;
   }
 
-  /** Registers a note press; returns true once both clefs are satisfied. */
-  noteOn(midi: number): boolean {
-    if (this.ready || this.elapsedMs < this.graceMs) return false;
-    if (midi < this.splitMidi) {
-      this.bassMidi ??= midi;
-    } else {
-      this.trebleMidi ??= midi;
+  /** Registers a note press against the generated battle-start prompt notes. */
+  noteOn(midi: number): BattleReadyResult {
+    if (this.ready || this.elapsedMs < this.graceMs) {
+      return { outcome: 'ignored', matchedIndex: null, ready: this.ready };
     }
-    return this.ready;
+    for (let i = 0; i < this.prompts.length; i++) {
+      if (!this.matched.has(i) && matchesPrompt(this.prompts[i], midi, this.acceptAnyOctave)) {
+        this.matched.add(i);
+        return { outcome: 'matched', matchedIndex: i, ready: this.ready };
+      }
+    }
+    if (this.prompts.some((p, i) => this.matched.has(i) && matchesPrompt(p, midi, this.acceptAnyOctave))) {
+      return { outcome: 'already', matchedIndex: null, ready: false };
+    }
+    return { outcome: 'wrong', matchedIndex: null, ready: false };
   }
 }
 

@@ -27,6 +27,10 @@ export interface PickPromptOptions {
   accidentalChance?: number;
 }
 
+export interface PickBattleStartOptions extends PickPromptOptions {
+  pianoRange?: [number, number];
+}
+
 function mod12(midi: number): number {
   return ((midi % 12) + 12) % 12;
 }
@@ -148,6 +152,126 @@ export function pickPromptNotes(
   }
 
   return picked;
+}
+
+interface StartCandidate {
+  prompt: NotePrompt;
+  diatonic: number;
+  weight: number;
+}
+
+/**
+ * Picks a short grand-staff sight-reading prompt for battle entry: at least one
+ * F-clef note and one G-clef note (plus an optional 2nd treble chord tone on
+ * chord-heavy difficulties) rendered in `opts.key`.
+ */
+export function pickBattleStartNotes(
+  difficulty: DifficultySettings,
+  rng: Rng,
+  opts: PickBattleStartOptions = {},
+): NotePrompt[] {
+  const acceptAnyOctave = opts.acceptAnyOctave ?? false;
+  const weakness = opts.weakness;
+  const accidentalChance = clamp01(opts.accidentalChance ?? difficulty.accidentalChance);
+  const key = opts.key ?? keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
+
+  const [kbMin, kbMax] = difficulty.keyboardRange ?? [21, 108];
+  const [pMin, pMax] = opts.pianoRange ?? [21, 108];
+  let loMidi = Math.max(21, kbMin, pMin);
+  let hiMidi = Math.min(108, kbMax, pMax);
+  if (loMidi >= hiMidi) {
+    loMidi = Math.max(21, kbMin);
+    hiMidi = Math.min(108, kbMax);
+  }
+
+  const buildPool = (clef: Clef, range: [number, number], clefMin: number, clefMax: number): StartCandidate[] => {
+    const [lo, hi] = range;
+    const pool: StartCandidate[] = [];
+    const seenMidi = new Set<number>();
+
+    const pushDiatonic = (diatonic: number, minBound: number, maxBound: number, allowAccidental: boolean): void => {
+      const base = pitchInKey(key, diatonic);
+      const inKey = keyAlter(key, base.step);
+      let pitch = base;
+      if (allowAccidental && rng.chance(accidentalChance)) {
+        const alts = ([-1, 0, 1] as Alter[]).filter((a) => {
+          if (a === inKey || isRareSpelling(base.step, a)) return false;
+          const m = pitchToMidi({ ...base, alter: a });
+          return m >= minBound && m <= maxBound;
+        });
+        if (alts.length > 0) pitch = { ...base, alter: rng.pick(alts) };
+      }
+      const midi = pitchToMidi(pitch);
+      if (midi < minBound || midi > maxBound || seenMidi.has(midi)) return;
+      seenMidi.add(midi);
+      const accidental: Alter | null = pitch.alter === inKey ? null : pitch.alter;
+      const weight = 1 + (weakness ? 2 * clamp01(weakness(midi)) : 0);
+      pool.push({ prompt: { pitch, midi, clef, accidental }, diatonic, weight });
+    };
+
+    for (let diatonic = lo; diatonic <= hi; diatonic++) pushDiatonic(diatonic, clefMin, clefMax, true);
+    if (pool.length === 0) {
+      for (let diatonic = lo; diatonic <= hi; diatonic++) pushDiatonic(diatonic, loMidi, hiMidi, false);
+    }
+    if (pool.length === 0) {
+      const center = Math.round((lo + hi) / 2);
+      for (let step = 0; step <= 28; step++) {
+        pushDiatonic(center + step, clefMin, clefMax, false);
+        pushDiatonic(center - step, clefMin, clefMax, false);
+      }
+    }
+    if (pool.length === 0) {
+      const center = clef === 'bass' ? 24 : 30;
+      for (let step = 0; step <= 32; step++) {
+        pushDiatonic(center + step, loMidi, hiMidi, false);
+        pushDiatonic(center - step, loMidi, hiMidi, false);
+      }
+    }
+    return pool;
+  };
+
+  const midSplit = Math.floor((loMidi + hiMidi) / 2);
+  const bassMax = loMidi < 60 ? Math.min(59, hiMidi) : Math.max(loMidi, midSplit);
+  const trebleMin = hiMidi >= 60 ? Math.max(60, loMidi) : Math.min(hiMidi, midSplit + 1);
+
+  const bassPool = buildPool('bass', difficulty.bassRange, loMidi, bassMax);
+  const treblePool = buildPool('treble', difficulty.trebleRange, trebleMin, hiMidi);
+
+  const pickWeighted = (candidates: StartCandidate[]): StartCandidate =>
+    rng.weighted(
+      candidates,
+      candidates.map((c) => c.weight),
+    );
+
+  const bass = pickWeighted(bassPool);
+
+  let trebleCandidates = treblePool.filter((c) => c.prompt.midi !== bass.prompt.midi);
+  const distinctPcTreble = trebleCandidates.filter((c) => mod12(c.prompt.midi) !== mod12(bass.prompt.midi));
+  if (acceptAnyOctave && distinctPcTreble.length > 0) {
+    trebleCandidates = distinctPcTreble;
+  } else if (!acceptAnyOctave && distinctPcTreble.length > 0) {
+    // Prefer distinct pitch classes musically unless key/range forces octave doubling
+    trebleCandidates = distinctPcTreble;
+  }
+  const firstTreble = pickWeighted(trebleCandidates.length > 0 ? trebleCandidates : treblePool);
+  const treblePicks: StartCandidate[] = [firstTreble];
+
+  if (difficulty.chordChance >= 0.15 && difficulty.maxChordSize >= 2) {
+    const chordCandidates = treblePool.filter((c) => {
+      if (c.prompt.midi === bass.prompt.midi || c.prompt.midi === firstTreble.prompt.midi) return false;
+      if (acceptAnyOctave && (mod12(c.prompt.midi) === mod12(bass.prompt.midi) || mod12(c.prompt.midi) === mod12(firstTreble.prompt.midi))) {
+        return false;
+      }
+      const span = Math.abs(c.diatonic - firstTreble.diatonic);
+      return span >= 2 && span <= 6;
+    });
+    if (chordCandidates.length > 0) {
+      treblePicks.push(pickWeighted(chordCandidates));
+      treblePicks.sort((a, b) => a.prompt.midi - b.prompt.midi);
+    }
+  }
+
+  return [bass.prompt, ...treblePicks.map((t) => t.prompt)];
 }
 
 export function matchesPrompt(prompt: NotePrompt, midi: number, acceptAnyOctave: boolean): boolean {

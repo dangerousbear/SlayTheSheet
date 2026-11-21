@@ -1,10 +1,26 @@
 import type { NotePrompt } from '../music/notePrompt';
-import { diatonicIndex, ledgerLines, pitchLabel, staffPosition } from '../music/theory';
+import {
+  type Alter,
+  type Clef,
+  type KeySignature,
+  diatonicIndex,
+  keySignaturePositions,
+  ledgerLines,
+  pitchLabel,
+  staffPosition,
+} from '../music/theory';
 import { GLYPH, drawGlyph } from './glyphs';
 
 export interface MiniStaffOptions {
   showLabel?: boolean;
   state?: 'idle' | 'hit' | 'wrong';
+}
+
+export interface MiniGrandStaffOptions {
+  key?: KeySignature;
+  matchedIndices?: ReadonlySet<number>;
+  wrongFlash?: boolean;
+  showLabel?: boolean;
 }
 
 const BORDER_COLOR: Record<NonNullable<MiniStaffOptions['state']>, string> = {
@@ -13,7 +29,18 @@ const BORDER_COLOR: Record<NonNullable<MiniStaffOptions['state']>, string> = {
   wrong: '#d93b30',
 };
 
-/** Draws a single sight-reading prompt note onto a miniature staff canvas. */
+function drawMiniAccidental(ctx: CanvasRenderingContext2D, alter: Alter, rightX: number, y: number, s: number): void {
+  if (alter === 1) drawGlyph(ctx, GLYPH.sharp, rightX, y + 1.4 * s, 2.8 * s, 'right');
+  else if (alter === -1) drawGlyph(ctx, GLYPH.flat, rightX, y + 0.7 * s, 2.45 * s, 'right');
+  else drawGlyph(ctx, GLYPH.natural, rightX, y + 1.35 * s, 2.7 * s, 'right');
+}
+
+function drawMiniClef(ctx: CanvasRenderingContext2D, clef: Clef, x: number, bottom: number, s: number): void {
+  if (clef === 'treble') drawGlyph(ctx, GLYPH.treble, x, bottom + 1.63 * s, 7.02 * s);
+  else drawGlyph(ctx, GLYPH.bass, x, bottom - 0.46 * s, 3.58 * s);
+}
+
+/** Renders a single sight-reading prompt note onto a miniature staff canvas. */
 export function renderMiniStaff(
   canvas: HTMLCanvasElement,
   prompt: NotePrompt,
@@ -61,11 +88,7 @@ export function renderMiniStaff(
 
   // Clef
   ctx.fillStyle = '#1f1c2e';
-  if (prompt.clef === 'treble') {
-    drawGlyph(ctx, GLYPH.treble, 10, bottom + 1.63 * s, 7.02 * s);
-  } else {
-    drawGlyph(ctx, GLYPH.bass, 10, bottom - 0.46 * s, 3.58 * s);
-  }
+  drawMiniClef(ctx, prompt.clef, 10, bottom, s);
 
   const noteX = w * 0.66;
   const noteY = bottom - (pos * s) / 2;
@@ -90,10 +113,7 @@ export function renderMiniStaff(
 
   // Explicit accidental
   if (prompt.accidental !== null) {
-    const rightX = noteX - 0.9 * s;
-    if (prompt.accidental === 1) drawGlyph(ctx, GLYPH.sharp, rightX, noteY + 1.4 * s, 2.8 * s, 'right');
-    else if (prompt.accidental === -1) drawGlyph(ctx, GLYPH.flat, rightX, noteY + 0.7 * s, 2.45 * s, 'right');
-    else drawGlyph(ctx, GLYPH.natural, rightX, noteY + 1.35 * s, 2.7 * s, 'right');
+    drawMiniAccidental(ctx, prompt.accidental, noteX - 0.9 * s, noteY, s);
   }
 
   // Notehead
@@ -117,6 +137,209 @@ export function renderMiniStaff(
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
     ctx.fillText(pitchLabel(prompt.pitch), w - 5, h - 3);
+  }
+}
+
+/**
+ * Draws a grand-staff chord/sight-reading prompt (both G and F clefs joined by a
+ * system barline) with optional key signature, per-note match highlight, and note labels.
+ */
+export function renderMiniGrandStaff(
+  canvas: HTMLCanvasElement,
+  notes: readonly NotePrompt[],
+  opts: MiniGrandStaffOptions = {},
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = canvas.clientWidth || Number(canvas.getAttribute('width')) || 210;
+  const h = canvas.clientHeight || Number(canvas.getAttribute('height')) || 132;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const matched = opts.matchedIndices;
+  const allMatched = notes.length > 0 && Boolean(matched && notes.every((_, i) => matched.has(i)));
+  const cardState: NonNullable<MiniStaffOptions['state']> = allMatched
+    ? 'hit'
+    : opts.wrongFlash
+      ? 'wrong'
+      : 'idle';
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#fbf7ee';
+  ctx.strokeStyle = BORDER_COLOR[cardState];
+  ctx.lineWidth = cardState === 'idle' ? 1.5 : 2.2;
+  ctx.beginPath();
+  ctx.roundRect(0.75, 0.75, w - 1.5, h - 1.5, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  const s = Math.min(5.6, h / 22.5);
+  const gap = 4.6 * s;
+  const systemH = 12.6 * s;
+  const trebleTop = (h - systemH) / 2;
+  const trebleBottom = trebleTop + 4 * s;
+  const bassTop = trebleBottom + gap;
+  const bassBottom = bassTop + 4 * s;
+
+  const staffLeft = 14;
+  const staffRight = w - 12;
+
+  // Grand staff vertical brace/system lines
+  ctx.strokeStyle = '#312e47';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(staffLeft - 3.5, trebleTop);
+  ctx.lineTo(staffLeft - 3.5, bassBottom);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#4d4963';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(staffLeft, trebleTop);
+  ctx.lineTo(staffLeft, bassBottom);
+  ctx.stroke();
+
+  // Horizontal staff lines on both staves
+  ctx.lineWidth = 1;
+  for (const bottom of [trebleBottom, bassBottom]) {
+    for (let line = 0; line < 5; line++) {
+      const y = bottom - line * s;
+      ctx.beginPath();
+      ctx.moveTo(staffLeft, y);
+      ctx.lineTo(staffRight, y);
+      ctx.stroke();
+    }
+  }
+
+  const clefX = staffLeft + 4;
+  const key = opts.key;
+  const keySigX = clefX + 3.2 * s;
+  const keyCount = key ? Math.abs(key.fifths) : 0;
+
+  for (const [clef, bottom] of [
+    ['treble', trebleBottom],
+    ['bass', bassBottom],
+  ] as const) {
+    if (key && keyCount > 0) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.38)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(keySigX - 0.35 * s, bottom - 4.7 * s, keyCount * 0.95 * s + 0.4 * s, 5.4 * s, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#1f1c2e';
+    drawMiniClef(ctx, clef, clefX, bottom, s);
+    if (key && keyCount > 0) {
+      keySignaturePositions(key, clef).forEach(({ position, alter }, i) => {
+        const y = bottom - (position * s) / 2;
+        const right = keySigX + i * 0.95 * s + (alter === 1 ? 0.85 : 0.78) * s;
+        drawMiniAccidental(ctx, alter, right, y, s);
+      });
+    }
+  }
+
+  const noteX = Math.max(w * 0.62, keySigX + keyCount * 0.95 * s + 3.6 * s);
+  const indexed = notes.map((note, index) => ({ note, index }));
+
+  for (const [clef, bottom] of [
+    ['treble', trebleBottom],
+    ['bass', bassBottom],
+  ] as const) {
+    const items = indexed
+      .filter((item) => item.note.clef === clef)
+      .map((item) => ({
+        ...item,
+        position: staffPosition(diatonicIndex(item.note.pitch), clef),
+        matched: matched?.has(item.index) ?? false,
+      }))
+      .sort((a, b) => a.position - b.position);
+    if (items.length === 0) continue;
+
+    // Ledger lines union for this clef
+    const ledgers = new Set<number>();
+    for (const item of items) {
+      for (const lp of ledgerLines(item.position)) ledgers.add(lp);
+    }
+    if (ledgers.size > 0) {
+      ctx.strokeStyle = '#4d4963';
+      ctx.lineWidth = 1.1;
+      for (const lp of ledgers) {
+        const ly = bottom - (lp * s) / 2;
+        ctx.beginPath();
+        ctx.moveTo(noteX - 1.2 * s, ly);
+        ctx.lineTo(noteX + 1.2 * s, ly);
+        ctx.stroke();
+      }
+    }
+
+    // Accidental columns so chord accidentals never overlap
+    const accColumns: number[][] = [];
+    for (const item of [...items].sort((a, b) => b.position - a.position)) {
+      const acc = key ? item.note.accidental : item.note.pitch.alter !== 0 ? item.note.pitch.alter : null;
+      if (acc === null) continue;
+      let col = accColumns.findIndex((c) => c.every((p) => Math.abs(p - item.position) >= 6));
+      if (col < 0) {
+        accColumns.push([]);
+        col = accColumns.length - 1;
+      }
+      accColumns[col].push(item.position);
+      const y = bottom - (item.position * s) / 2;
+      ctx.fillStyle = item.matched ? '#0f9f6e' : opts.wrongFlash ? '#d93b30' : '#1f1c2e';
+      drawMiniAccidental(ctx, acc, noteX - 0.95 * s - col * 1.1 * s, y, s);
+    }
+
+    // Stem connecting the clef's notes
+    const avgPos = items.reduce((sum, it) => sum + it.position, 0) / items.length;
+    const up = avgPos < 4;
+    const minY = bottom - (items[items.length - 1].position * s) / 2;
+    const maxY = bottom - (items[0].position * s) / 2;
+    const stemX = noteX + (up ? 0.56 * s : -0.56 * s);
+    const stemStartY = up ? maxY : minY;
+    const stemEndY = (up ? minY : maxY) + (up ? -3.1 * s : 3.1 * s);
+    const groupHit = items.every((it) => it.matched);
+    ctx.strokeStyle = groupHit ? '#0f9f6e' : opts.wrongFlash ? '#d93b30' : '#1f1c2e';
+    ctx.lineWidth = Math.max(1.2, s * 0.17);
+    ctx.beginPath();
+    ctx.moveTo(stemX, stemStartY);
+    ctx.lineTo(stemX, stemEndY);
+    ctx.stroke();
+
+    // Noteheads + optional note labels
+    for (const item of items) {
+      const y = bottom - (item.position * s) / 2;
+      const ink = item.matched ? '#0f9f6e' : opts.wrongFlash ? '#d93b30' : '#1f1c2e';
+      if (item.matched) {
+        ctx.fillStyle = 'rgba(15, 159, 110, 0.16)';
+        ctx.beginPath();
+        ctx.arc(noteX, y, 1.05 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.ellipse(noteX, y, 0.65 * s, 0.47 * s, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (opts.showLabel) {
+        const label = pitchLabel(item.note.pitch);
+        const lx = noteX + 1.45 * s;
+        ctx.font = 'bold 10px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(251, 247, 238, 0.94)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(label, lx, y);
+        ctx.fillStyle = item.matched ? '#0f9f6e' : '#2563eb';
+        ctx.fillText(label, lx, y);
+      }
+    }
   }
 }
 
