@@ -2157,4 +2157,395 @@ input[type='range'] {
   }
 }
 
+/* ---------------------------------------------------------------- metaprogression camp */
+
+.camp-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.resonance-pill {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(139, 108, 255, 0.14);
+  color: #ddd6fe;
+  font-weight: 600;
+}
+
+.camp-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.class-portrait {
+  width: 88px;
+  height: 88px;
+  border-radius: 16px;
+  background: rgba(13, 10, 30, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  flex-shrink: 0;
+}
+
+.camp-class-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-2);
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin-bottom: 4px;
+}
+
+.resonance-summary {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: #e9d5ff;
+  background: rgba(139, 108, 255, 0.12);
+  border: 1px solid rgba(139, 108, 255, 0.28);
+}
+
+.camp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 14px;
+}
+
+.camp-tab {
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  font-weight: 600;
+  font-size: 14px;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+
+.camp-tab:hover {
+  background: var(--card-hover);
+}
+
+.camp-tab.active {
+  background: rgba(249, 115, 22, 0.22);
+  border-color: var(--torch);
+  color: #fed7aa;
+}
+
+.hero-class-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.class-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.class-card.selected {
+  border-color: var(--torch);
+  box-shadow: 0 0 0 1px var(--torch) inset;
+  background: rgba(249, 115, 22, 0.08);
+}
+
+.class-card.locked {
+  opacity: 0.82;
+}
+
+.class-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.class-top canvas {
+  width: 80px;
+  height: 80px;
+  border-radius: 14px;
+  background: rgba(13, 10, 30, 0.55);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.class-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.class-stats-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.class-stats-row .pill {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.class-passive {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.class-passive b {
+  display: block;
+  color: var(--gold);
+  margin-bottom: 2px;
+}
+
+.class-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.selected-pill {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--good);
+  font-weight: 700;
+}
+
+/* Constellation Talent Tree */
+
+.talent-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.talent-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.talent-root {
+  display: flex;
+  justify-content: center;
+}
+
+.talent-root .talent-node {
+  width: min(320px, 100%);
+}
+
+.talent-branches {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.talent-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.branch-head {
+  text-align: center;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.talent-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.talent-node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+
+.talent-node p {
+  margin: 0;
+  font-size: 12.5px;
+  flex: 1;
+}
+
+.talent-node.active {
+  border-color: rgba(34, 211, 238, 0.45);
+}
+
+.talent-node.maxed {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.06);
+}
+
+.talent-node.locked {
+  opacity: 0.55;
+}
+
+.talent-req {
+  font-size: 11px;
+  color: #fca5a5;
+}
+
+/* Relic Vault & Bestiary */
+
+.vault-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.vault-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.vault-card.locked {
+  opacity: 0.72;
+}
+
+.vault-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.vault-top .icon {
+  font-size: 28px;
+}
+
+.vault-top .name {
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.vault-top .rarity {
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  margin-left: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+
+.vault-top .rarity.rare {
+  background: rgba(251, 191, 36, 0.2);
+  color: var(--gold);
+}
+
+.bestiary-floor {
+  margin-bottom: 18px;
+}
+
+.bestiary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.bestiary-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+}
+
+.bestiary-sprite {
+  width: 80px;
+  height: 80px;
+  border-radius: 14px;
+  background: rgba(13, 10, 30, 0.65);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.bestiary-card.unknown canvas {
+  filter: brightness(0) opacity(0.35);
+}
+
+.bestiary-info {
+  min-width: 0;
+}
+
+.bestiary-info .name {
+  font-weight: 700;
+  font-size: 15px;
+  margin-bottom: 4px;
+}
+
+.tier-tag {
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  margin-left: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+
+.tier-tag.elite {
+  background: rgba(232, 121, 249, 0.2);
+  color: #f0abfc;
+}
+
+.tier-tag.boss {
+  background: rgba(220, 38, 38, 0.25);
+  color: #fca5a5;
+}
+
+.bestiary-taunt {
+  font-size: 12px;
+  font-style: italic;
+  color: #cbd5e1;
+  margin-top: 4px;
+}
+
+.slain-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--good);
+  margin-top: 4px;
+}
+
+@media (max-width: 960px) {
+  .hero-class-grid,
+  .talent-branches,
+  .talent-pair {
+    grid-template-columns: 1fr;
+  }
+  .camp-hero-left {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+
 

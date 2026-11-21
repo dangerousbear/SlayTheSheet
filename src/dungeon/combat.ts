@@ -1,4 +1,4 @@
-import type { GameSession, HitJudgment } from '../game/session';
+import { FLOW_MAX, type GameSession, type HitJudgment } from '../game/session';
 import type { NoteEvent } from '../music/generator';
 import { diatonicIndex, ledgerLines, staffPosition } from '../music/theory';
 import type { MonsterInstance } from './monsters';
@@ -19,16 +19,19 @@ export interface DamageInput {
   damageMult: number;
   relics: readonly RelicId[];
   armored: boolean;
+  critBonus?: number;
+  hpFraction?: number;
 }
 
 export function heroDamage(input: DamageInput): { damage: number; crit: boolean } {
   let dmg = BASE_DAMAGE[input.judgment] * (1 + 0.5 * (input.noteCount - 1));
   const crit = input.noteCount > 1 || input.hard;
-  if (crit) dmg *= input.relics.includes('ledgerLens') ? 2 : 1.5;
+  if (crit) dmg *= (input.relics.includes('ledgerLens') ? 2 : 1.5) + (input.critBonus ?? 0);
   const comboStep = input.relics.includes('crescendo') ? 0.2 : 0.1;
   dmg *= 1 + comboStep * (input.multiplier - 1);
   if (input.flow) dmg *= 2;
   dmg *= input.damageMult * (input.relics.includes('sharpBlade') ? 1.2 : 1);
+  if (input.relics.includes('tempoCrown') && (input.hpFraction ?? 0) >= 0.8) dmg *= 1.3;
   if (input.armored && input.judgment === 'good') dmg *= 0.5;
   return { damage: Math.max(1, Math.round(dmg)), crit };
 }
@@ -43,13 +46,22 @@ export type CombatEvent =
   | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment }
   | { type: 'fury'; damage: number }
   | { type: 'monsterWindup' }
-  | { type: 'monsterAttack'; damage: number; enraged: number }
+  | { type: 'monsterAttack'; damage: number; blocked: number; enraged: number }
   | { type: 'enrage'; stacks: number }
   | { type: 'heal'; amount: number }
+  | { type: 'shield'; amount: number }
   | { type: 'monsterHeal'; amount: number }
   | { type: 'revive' }
   | { type: 'phase2' }
   | { type: 'end'; outcome: 'victory' | 'defeat' };
+
+export interface CombatOptions {
+  damageMult: number;
+  critBonus?: number;
+  flowGainMult?: number;
+  startFlow?: number;
+  startShield?: number;
+}
 
 export class Combat {
   monsterHp: number;
@@ -67,10 +79,14 @@ export class Combat {
     private readonly session: GameSession,
     readonly hero: HeroState,
     readonly monster: MonsterInstance,
-    private readonly opts: { damageMult: number },
+    private readonly opts: CombatOptions,
   ) {
     this.monsterHp = monster.maxHp;
     this.attackTimerMs = monster.intervalMs;
+    this.hero.shield = Math.max(0, opts.startShield ?? 0);
+    if (opts.startFlow && opts.startFlow > 0 && !session.flowActive) {
+      session.flow = Math.min(FLOW_MAX, session.flow + opts.startFlow);
+    }
 
     this.unsubscribe = session.on((event) => {
       if (this.outcome) return;
@@ -85,8 +101,30 @@ export class Combat {
             damageMult: this.opts.damageMult,
             relics: this.hero.relics,
             armored: this.monster.def.traits.includes('armored'),
+            critBonus: this.opts.critBonus,
+            hpFraction: this.hero.hp / this.hero.maxHp,
           });
           this.monsterHp = Math.max(0, this.monsterHp - damage);
+
+          if (
+            this.opts.flowGainMult &&
+            this.opts.flowGainMult > 1 &&
+            event.judgment === 'perfect' &&
+            !this.session.flowActive
+          ) {
+            const extraFlow = Math.round(7 * (this.opts.flowGainMult - 1));
+            this.session.flow = Math.min(FLOW_MAX, this.session.flow + extraFlow);
+          }
+
+          if (crit && this.hero.relics.includes('goldenClef')) {
+            this.hero.gold += 2;
+            if (!this.session.flowActive) this.session.flow = Math.min(FLOW_MAX, this.session.flow + 4);
+          }
+
+          if (this.hero.relics.includes('metronomeShield') && this.session.combo > 0 && this.session.combo % 10 === 0) {
+            this.hero.shield = (this.hero.shield ?? 0) + 5;
+            this.emit({ type: 'shield', amount: 5 });
+          }
 
           let healAmount = 0;
           if (event.judgment === 'perfect' && this.hero.relics.includes('healingHymn')) healAmount += 1;
@@ -165,9 +203,14 @@ export class Combat {
       if (this.hero.relics.includes('armorPlate')) dmg -= 3;
       dmg = Math.max(1, dmg);
 
-      this.hero.hp -= dmg;
+      const currentShield = this.hero.shield ?? 0;
+      const blocked = Math.min(currentShield, dmg);
+      this.hero.shield = currentShield - blocked;
+      const hpDamage = dmg - blocked;
+
+      this.hero.hp -= hpDamage;
       this.enrage = 0;
-      this.emit({ type: 'monsterAttack', damage: dmg, enraged });
+      this.emit({ type: 'monsterAttack', damage: hpDamage, blocked, enraged });
 
       if (this.monster.def.traits.includes('regenerating') && this.monsterHp > 0 && this.monsterHp < this.monster.maxHp) {
         const heal = Math.max(1, Math.round(this.monster.maxHp * 0.06));

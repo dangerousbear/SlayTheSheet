@@ -10,7 +10,11 @@ export type RelicId =
   | 'goldTooth'
   | 'heartyStew'
   | 'furyPedal'
-  | 'phoenixFeather';
+  | 'phoenixFeather'
+  | 'metronomeShield'
+  | 'goldenClef'
+  | 'tempoCrown'
+  | 'resonantHeart';
 
 export interface RelicDef {
   readonly id: RelicId;
@@ -118,6 +122,60 @@ export const RELICS: readonly RelicDef[] = [
     rarity: 'rare',
     price: 120,
   },
+  {
+    id: 'metronomeShield',
+    name: 'Aegis Metronome',
+    icon: '🧿',
+    description: 'Gain +5 Shield whenever your combo hits a multiple of 10.',
+    rarity: 'rare',
+    price: 95,
+  },
+  {
+    id: 'goldenClef',
+    name: 'Golden Clef',
+    icon: '🎼',
+    description: 'Critical hits grant +2 Gold and +4% Fury.',
+    rarity: 'rare',
+    price: 105,
+  },
+  {
+    id: 'tempoCrown',
+    name: 'Crown of Allegro',
+    icon: '👑',
+    description: 'Deal +30% damage while at 80% HP or above.',
+    rarity: 'rare',
+    price: 115,
+  },
+  {
+    id: 'resonantHeart',
+    name: 'Resonant Heart',
+    icon: '💎',
+    description: 'Healing potions also grant +15 Shield and +25% Fury.',
+    rarity: 'rare',
+    price: 110,
+  },
+];
+
+export const STARTER_RELICS: readonly RelicId[] = [
+  'sharpBlade',
+  'armorPlate',
+  'healingHymn',
+  'calmMind',
+  'vampFang',
+  'goldTooth',
+  'heartyStew',
+  'hourglass',
+  'crescendo',
+  'ledgerLens',
+];
+
+export const LOCKED_RELICS: readonly RelicId[] = [
+  'furyPedal',
+  'phoenixFeather',
+  'metronomeShield',
+  'goldenClef',
+  'tempoCrown',
+  'resonantHeart',
 ];
 
 export function relicById(id: RelicId): RelicDef {

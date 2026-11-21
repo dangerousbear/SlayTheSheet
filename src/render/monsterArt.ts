@@ -1,3 +1,4 @@
+import type { HeroPalette } from '../dungeon/classes';
 import type { MonsterArt, MonsterPalette } from '../dungeon/monsters';
 
 export interface MonsterAnim {
@@ -14,7 +15,17 @@ export interface HeroAnim {
   lunge: number;
   hurt: number;
   fury: boolean;
+  palette?: HeroPalette;
 }
+
+const DEFAULT_HERO_PALETTE: HeroPalette = {
+  tunic: '#3b82f6',
+  cape: '#dc2626',
+  plume: '#22d3ee',
+  visor: '#38bdf8',
+  trim: '#94a3b8',
+  blade: '#e2e8f0',
+};
 
 function parseHex(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
@@ -71,7 +82,7 @@ export function drawHero(
   size: number,
   anim: HeroAnim,
 ): void {
-  const { t, lunge, hurt, fury } = anim;
+  const { t, lunge, hurt, fury, palette = DEFAULT_HERO_PALETTE } = anim;
   const bob = Math.sin(t / 280) * size * 0.025;
   const shiftX = Math.sin(lunge * Math.PI) * size * 0.58 - hurt * size * 0.14;
   const x = cx + shiftX;
@@ -113,7 +124,7 @@ export function drawHero(
 
   // Flowing cape
   const flutter = Math.sin(t / 190) * size * 0.05;
-  ctx.fillStyle = tint(fury ? '#d97706' : '#dc2626');
+  ctx.fillStyle = tint(fury ? '#d97706' : palette.cape);
   ctx.beginPath();
   ctx.moveTo(x - size * 0.08, y - size * 0.62);
   ctx.quadraticCurveTo(x - size * 0.42, y - size * 0.35 + flutter, x - size * 0.38, y - size * 0.06 + flutter);
@@ -127,7 +138,7 @@ export function drawHero(
   ctx.fillRect(x + size * 0.03, y - size * 0.24, size * 0.11, size * 0.24);
 
   // Armored tunic
-  ctx.fillStyle = tint('#3b82f6');
+  ctx.fillStyle = tint(palette.tunic);
   ctx.strokeStyle = '#1e1b4b';
   ctx.lineWidth = Math.max(1.5, size * 0.024);
   ctx.beginPath();
@@ -136,7 +147,7 @@ export function drawHero(
   ctx.stroke();
 
   // Chest trim & belt
-  ctx.fillStyle = tint('#94a3b8');
+  ctx.fillStyle = tint(palette.trim);
   ctx.fillRect(x - size * 0.18, y - size * 0.36, size * 0.36, size * 0.06);
   ctx.fillStyle = '#fbbf24';
   ctx.fillRect(x - size * 0.04, y - size * 0.36, size * 0.08, size * 0.06);
@@ -149,7 +160,7 @@ export function drawHero(
   ctx.stroke();
 
   // Plume
-  ctx.fillStyle = tint(fury ? '#fef08a' : '#22d3ee');
+  ctx.fillStyle = tint(fury ? '#fef08a' : palette.plume);
   ctx.beginPath();
   ctx.moveTo(x - size * 0.05, y - size * 0.95);
   ctx.quadraticCurveTo(x - size * 0.28, y - size * 1.12 + flutter * 0.5, x - size * 0.3, y - size * 0.85);
@@ -161,7 +172,7 @@ export function drawHero(
   ctx.beginPath();
   ctx.roundRect(x - size * 0.02, y - size * 0.81, size * 0.2, size * 0.08, size * 0.03);
   ctx.fill();
-  ctx.fillStyle = fury ? '#fde047' : '#38bdf8';
+  ctx.fillStyle = fury ? '#fde047' : palette.visor;
   ctx.beginPath();
   ctx.arc(x + size * 0.08, y - size * 0.77, size * 0.028, 0, Math.PI * 2);
   ctx.arc(x + size * 0.14, y - size * 0.77, size * 0.025, 0, Math.PI * 2);
@@ -173,7 +184,7 @@ export function drawHero(
   ctx.translate(x + size * 0.18, y - size * 0.44);
   ctx.rotate(-0.45 + swing);
   // Blade
-  ctx.fillStyle = fury ? '#fef08a' : '#e2e8f0';
+  ctx.fillStyle = fury ? '#fef08a' : palette.blade;
   ctx.strokeStyle = fury ? '#f59e0b' : '#475569';
   ctx.lineWidth = Math.max(1.2, size * 0.018);
   ctx.beginPath();

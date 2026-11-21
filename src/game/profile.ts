@@ -105,6 +105,15 @@ export function loadProfile(storage: KeyValueStorage): Profile {
         ...saved.dungeon,
         upgrades: { ...fresh.dungeon.upgrades, ...saved.dungeon?.upgrades },
         stats: { ...fresh.dungeon.stats, ...saved.dungeon?.stats },
+        selectedClassId: saved.dungeon?.selectedClassId ?? fresh.dungeon.selectedClassId,
+        unlockedClasses: saved.dungeon?.unlockedClasses?.length
+          ? [...new Set([...fresh.dungeon.unlockedClasses, ...saved.dungeon.unlockedClasses])]
+          : [...fresh.dungeon.unlockedClasses],
+        unlockedRelics: saved.dungeon?.unlockedRelics?.length
+          ? [...new Set([...fresh.dungeon.unlockedRelics, ...saved.dungeon.unlockedRelics])]
+          : [...fresh.dungeon.unlockedRelics],
+        discoveredRelics: saved.dungeon?.discoveredRelics ? [...saved.dungeon.discoveredRelics] : [],
+        defeatedMonsters: { ...saved.dungeon?.defeatedMonsters },
         activeRun: saved.dungeon?.activeRun ?? null,
       },
     };

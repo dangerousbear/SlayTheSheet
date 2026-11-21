@@ -1,10 +1,13 @@
 import type { Settings } from '../game/profile';
+import { FLOW_MAX, type GameSession } from '../game/session';
 import { type DifficultySettings, cloneSettings } from '../music/difficulty';
 import { type Rng, createRng } from '../music/rng';
+import { type HeroClassId, heroClassById } from './classes';
 import { EVENTS, eventById } from './events';
-import type { DungeonProfile } from './meta';
+import { type DungeonProfile, recordDiscoveredRelic } from './meta';
 import { FLOORS } from './monsters';
 import { RELICS, type RelicId, relicById } from './relics';
+import { type ResonanceInfo, ZERO_RESONANCE } from './resonance';
 
 export type NodeType = 'fight' | 'elite' | 'event' | 'treasure' | 'rest' | 'shop' | 'boss';
 
@@ -29,6 +32,7 @@ export interface FloorMap {
 export interface HeroState {
   hp: number;
   maxHp: number;
+  shield?: number;
   gold: number;
   potions: number;
   relics: RelicId[];
@@ -58,6 +62,8 @@ export interface ActiveEvent {
 export interface RunState {
   seed: number;
   presetId: string;
+  classId?: HeroClassId;
+  relicPool?: RelicId[];
   difficulty: DifficultySettings;
   floor: number;
   map: FloorMap;
@@ -108,7 +114,6 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
   const active: boolean[][] = Array.from({ length: ROWS_PER_FLOOR }, () => Array(MAP_COLS).fill(false));
   const edgeSet = new Set<string>();
 
-  // Pick 3..MAX_START_NODES distinct starting columns on row 0, then trace PATH_COUNT paths upward.
   const allCols = [0, 1, 2, 3, 4, 5, 6];
   for (let i = allCols.length - 1; i > 0; i--) {
     const j = rng.int(0, i);
@@ -126,7 +131,6 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
       const candidates: number[] = [];
       for (const cNext of [c - 1, c, c + 1]) {
         if (cNext < 0 || cNext >= MAP_COLS) continue;
-        // Strict non-crossing check against already-drawn diagonal edges
         if (cNext === c - 1 && edgeSet.has(`${r}:${c - 1}->${c}`)) continue;
         if (cNext === c + 1 && edgeSet.has(`${r}:${c + 1}->${c}`)) continue;
         candidates.push(cNext);
@@ -168,7 +172,6 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
     rows.push(nodes);
   }
 
-  // Boss row at index ROWS_PER_FLOOR (row 11)
   const bossNode: MapNode = {
     id: `f${floor}-r${ROWS_PER_FLOOR}-c3`,
     row: ROWS_PER_FLOOR,
@@ -183,7 +186,6 @@ export function generateFloor(floor: number, rng: Rng): FloorMap {
   for (const node of rows[ROWS_PER_FLOOR - 1]) node.next.push(bossNode.id);
   rows.push([bossNode]);
 
-  // Assign room types following Slay-the-Spire rules
   for (let row = 0; row < ROWS_PER_FLOOR; row++) {
     const prevRow = row > 0 ? rows[row - 1] : [];
     const curRow = rows[row];
@@ -236,24 +238,45 @@ export function createRun(
   difficulty: DifficultySettings,
   meta: DungeonProfile,
   startedAt = Date.now(),
+  resonance: ResonanceInfo = ZERO_RESONANCE,
 ): RunState {
-  const maxHp = BASE_HERO_HP + 10 * meta.upgrades.vitality;
+  const cls = heroClassById(meta.selectedClassId);
+  const maxHp = cls.baseHp + 10 * meta.upgrades.vitality + resonance.hpBonus;
+  const relicPool = [...meta.unlockedRelics];
+  const hero: HeroState = {
+    hp: maxHp,
+    maxHp,
+    shield: 0,
+    gold: cls.startGold + 15 * meta.upgrades.supplies,
+    potions: Math.min(MAX_POTIONS, cls.startPotions + meta.upgrades.supplies),
+    relics: [],
+    phoenixUsed: false,
+  };
+
+  if (cls.startRelic) {
+    addRelic(hero, cls.startRelic);
+    recordDiscoveredRelic(meta, cls.startRelic);
+  }
+  if ((meta.upgrades.heirloom ?? 0) > 0) {
+    const commons = relicPool.filter((id) => !hero.relics.includes(id) && relicById(id).rarity === 'common');
+    if (commons.length > 0) {
+      const picked = createRng(seed + 4099).pick(commons);
+      addRelic(hero, picked);
+      recordDiscoveredRelic(meta, picked);
+    }
+  }
+
   return {
     seed,
     presetId,
+    classId: cls.id,
+    relicPool,
     difficulty: cloneSettings(difficulty),
     floor: 0,
     map: generateFloor(0, createRng(seed)),
     currentNodeId: null,
     visitedPath: [],
-    hero: {
-      hp: maxHp,
-      maxHp,
-      gold: 0,
-      potions: Math.min(MAX_POTIONS, meta.upgrades.supplies),
-      relics: [],
-      phoenixUsed: false,
-    },
+    hero,
     kills: { normal: 0, elite: 0, boss: 0 },
     pendingReward: null,
     shopStock: null,
@@ -300,13 +323,29 @@ export function reachableFrom(run: RunState, startNodeId: string): Set<string> {
 
 export function timerScaleFor(run: RunState, settings: Settings, meta: DungeonProfile): number {
   const presetFactor = PRESET_TIMER_FACTOR[run.presetId] ?? 1;
+  const classFactor = heroClassById(run.classId).id === 'guardian' ? 1.15 : 1;
   const relicFactor = run.hero.relics.includes('hourglass') ? 1.15 : 1;
   const upgradeFactor = 1 + 0.05 * meta.upgrades.patience;
-  return presetFactor * settings.timingLeniency * relicFactor * upgradeFactor;
+  return presetFactor * classFactor * settings.timingLeniency * relicFactor * upgradeFactor;
 }
 
-export function damageMultFor(meta: DungeonProfile): number {
-  return 1 + 0.05 * meta.upgrades.strength;
+export function damageMultFor(meta: DungeonProfile, resonance: ResonanceInfo = ZERO_RESONANCE): number {
+  return (1 + 0.05 * meta.upgrades.strength) * (1 + resonance.damageBonusPct / 100);
+}
+
+export function combatOptionsFor(
+  run: RunState,
+  meta: DungeonProfile,
+  resonance: ResonanceInfo = ZERO_RESONANCE,
+): { damageMult: number; critBonus: number; flowGainMult: number; startFlow: number; startShield: number } {
+  const cls = heroClassById(run.classId);
+  return {
+    damageMult: damageMultFor(meta, resonance),
+    critBonus: (cls.id === 'blade' ? 0.15 : 0) + 0.12 * (meta.upgrades.keenEye ?? 0),
+    flowGainMult: cls.id === 'blade' ? 1.3 : 1,
+    startFlow: (cls.id === 'maestro' ? 40 : 0) + ((meta.upgrades.overture ?? 0) > 0 ? 25 : 0),
+    startShield: (cls.id === 'guardian' ? 10 : 0) + 6 * (meta.upgrades.aegis ?? 0),
+  };
 }
 
 export function fightDifficulty(run: RunState, node: MapNode): DifficultySettings {
@@ -317,6 +356,18 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
     if (s.maxChordSize > 1) s.chordChance = Math.min(1, s.chordChance + 0.1);
   }
   return s;
+}
+
+export function shopDiscountFor(meta?: DungeonProfile): number {
+  return Math.max(0.5, 1 - 0.15 * (meta?.upgrades.haggler ?? 0));
+}
+
+export function relicShopPrice(id: RelicId, meta?: DungeonProfile): number {
+  return Math.max(1, Math.round(relicById(id).price * shopDiscountFor(meta)));
+}
+
+export function potionShopPrice(meta?: DungeonProfile): number {
+  return Math.max(1, Math.round(POTION_PRICE * shopDiscountFor(meta)));
 }
 
 function markVisited(run: RunState, nodeId: string): MapNode {
@@ -338,8 +389,9 @@ function addRelic(hero: HeroState, id: RelicId): void {
   }
 }
 
-function pickRelics(hero: HeroState, count: number, rng: Rng): RelicId[] {
-  const pool = RELICS.map((r) => r.id).filter((id) => !hero.relics.includes(id));
+function pickRelics(hero: HeroState, count: number, rng: Rng, allowedPool?: readonly RelicId[]): RelicId[] {
+  const source = allowedPool ?? RELICS.map((r) => r.id);
+  const pool = source.filter((id) => !hero.relics.includes(id));
   const picked: RelicId[] = [];
   while (picked.length < count && pool.length > 0) {
     const idx = rng.int(0, pool.length - 1);
@@ -366,6 +418,9 @@ export function completeFight(
     run.kills.normal++;
   }
   meta.stats.monstersSlain++;
+  if (node.monsterId) {
+    meta.defeatedMonsters[node.monsterId] = (meta.defeatedMonsters[node.monsterId] ?? 0) + 1;
+  }
 
   const baseGold = node.type === 'boss' ? 60 : node.type === 'elite' ? rng.int(30, 45) : rng.int(10, 20);
   const goldMult = (run.hero.relics.includes('goldTooth') ? 1.5 : 1) * (1 + 0.1 * meta.upgrades.fortune);
@@ -376,15 +431,18 @@ export function completeFight(
   const potion = wantsPotion && run.hero.potions < MAX_POTIONS;
   if (potion) run.hero.potions++;
 
-  const relicChoices = node.type === 'elite' || node.type === 'boss' ? pickRelics(run.hero, 3, rng) : [];
+  const relicChoices = node.type === 'elite' || node.type === 'boss' ? pickRelics(run.hero, 3, rng, run.relicPool) : [];
   const title = node.type === 'boss' ? 'Boss Vanquished!' : node.type === 'elite' ? 'Elite Defeated!' : 'Victory!';
   const reward: PendingReward = { gold, potion, xp, relicChoices, title };
   run.pendingReward = reward;
   return reward;
 }
 
-export function claimReward(run: RunState, relicId: RelicId | null): 'continue' | 'victory' {
-  if (relicId) addRelic(run.hero, relicId);
+export function claimReward(run: RunState, relicId: RelicId | null, meta?: DungeonProfile): 'continue' | 'victory' {
+  if (relicId) {
+    addRelic(run.hero, relicId);
+    if (meta) recordDiscoveredRelic(meta, relicId);
+  }
   run.pendingReward = null;
   const current = run.currentNodeId ? nodeById(run, run.currentNodeId) : undefined;
   if (current?.type === 'boss') {
@@ -404,7 +462,7 @@ export function claimReward(run: RunState, relicId: RelicId | null): 'continue' 
 
 export function visitTreasure(run: RunState, nodeId: string, rng: Rng): PendingReward {
   markVisited(run, nodeId);
-  const relicChoices = pickRelics(run.hero, 1, rng);
+  const relicChoices = pickRelics(run.hero, 1, rng, run.relicPool);
   const gold = relicChoices.length > 0 ? rng.int(15, 30) : 60;
   run.hero.gold += gold;
   const reward: PendingReward = { gold, potion: false, xp: 0, relicChoices, title: 'Treasure!' };
@@ -412,13 +470,18 @@ export function visitTreasure(run: RunState, nodeId: string, rng: Rng): PendingR
   return reward;
 }
 
-export function rest(run: RunState, nodeId: string, choice: 'heal' | 'train'): void {
+export function rest(run: RunState, nodeId: string, choice: 'heal' | 'train', meta?: DungeonProfile): void {
   markVisited(run, nodeId);
   if (choice === 'heal') {
-    run.hero.hp = Math.min(run.hero.maxHp, run.hero.hp + Math.round(run.hero.maxHp * 0.3));
+    const frac =
+      0.3 +
+      (heroClassById(run.classId).id === 'bard' ? 0.1 : 0) +
+      ((meta?.upgrades.sanctuary ?? 0) > 0 ? 0.15 : 0);
+    run.hero.hp = Math.min(run.hero.maxHp, run.hero.hp + Math.round(run.hero.maxHp * frac));
   } else {
-    run.hero.maxHp += 8;
-    run.hero.hp = Math.min(run.hero.maxHp, run.hero.hp + 8);
+    const gain = 8 + ((meta?.upgrades.sanctuary ?? 0) > 0 ? 4 : 0);
+    run.hero.maxHp += gain;
+    run.hero.hp = Math.min(run.hero.maxHp, run.hero.hp + gain);
   }
 }
 
@@ -426,29 +489,31 @@ export function openShop(run: RunState, nodeId: string, rng: Rng): ShopStock {
   markVisited(run, nodeId);
   const stock: ShopStock = {
     nodeId,
-    relics: pickRelics(run.hero, 3, rng),
+    relics: pickRelics(run.hero, 3, rng, run.relicPool),
     sold: [],
   };
   run.shopStock = stock;
   return stock;
 }
 
-export function buyRelic(run: RunState, id: RelicId): boolean {
+export function buyRelic(run: RunState, id: RelicId, meta?: DungeonProfile): boolean {
   const stock = run.shopStock;
   if (!stock || !stock.relics.includes(id) || stock.sold.includes(id)) return false;
   if (run.hero.relics.includes(id)) return false;
-  const price = relicById(id).price;
+  const price = relicShopPrice(id, meta);
   if (run.hero.gold < price) return false;
   run.hero.gold -= price;
   addRelic(run.hero, id);
+  if (meta) recordDiscoveredRelic(meta, id);
   stock.sold.push(id);
   return true;
 }
 
-export function buyPotion(run: RunState): boolean {
+export function buyPotion(run: RunState, meta?: DungeonProfile): boolean {
   if (!run.shopStock) return false;
-  if (run.hero.gold < POTION_PRICE || run.hero.potions >= MAX_POTIONS) return false;
-  run.hero.gold -= POTION_PRICE;
+  const price = potionShopPrice(meta);
+  if (run.hero.gold < price || run.hero.potions >= MAX_POTIONS) return false;
+  run.hero.gold -= price;
   run.hero.potions++;
   return true;
 }
@@ -466,13 +531,19 @@ export function openEvent(run: RunState, nodeId: string): void {
   };
 }
 
-export function resolveEvent(run: RunState, choiceId: string, rng: Rng): string | null {
+export function resolveEvent(run: RunState, choiceId: string, rng: Rng, meta?: DungeonProfile): string | null {
   const active = run.activeEvent;
   if (!active || active.resolvedText !== null) return null;
   const ev = eventById(active.eventId);
   const choice = ev.choices.find((c) => c.id === choiceId);
   if (!choice || (choice.canChoose && !choice.canChoose(run.hero))) return null;
-  const text = choice.apply(run.hero, rng);
+  const before = new Set(run.hero.relics);
+  const text = choice.apply(run.hero, rng, run.relicPool);
+  if (meta) {
+    for (const id of run.hero.relics) {
+      if (!before.has(id)) recordDiscoveredRelic(meta, id);
+    }
+  }
   active.resolvedText = text;
   return text;
 }
@@ -481,16 +552,28 @@ export function closeEvent(run: RunState): void {
   run.activeEvent = null;
 }
 
-export function usePotion(hero: HeroState): boolean {
+export function usePotion(hero: HeroState, session?: GameSession): boolean {
   if (hero.potions <= 0 || hero.hp >= hero.maxHp) return false;
   hero.potions--;
   hero.hp = Math.min(hero.maxHp, hero.hp + POTION_HEAL);
+  if (hero.relics.includes('resonantHeart')) {
+    hero.shield = (hero.shield ?? 0) + 15;
+    if (session && !session.flowActive) {
+      session.flow = Math.min(FLOW_MAX, session.flow + 25);
+    }
+  }
   return true;
 }
 
-export function endRun(meta: DungeonProfile, run: RunState, outcome: 'victory' | 'defeat' | 'abandoned'): RunSummary {
-  const crystals =
+export function endRun(
+  meta: DungeonProfile,
+  run: RunState,
+  outcome: 'victory' | 'defeat' | 'abandoned',
+  resonance: ResonanceInfo = ZERO_RESONANCE,
+): RunSummary {
+  const baseCrystals =
     run.kills.normal * 1 + run.kills.elite * 3 + run.kills.boss * 10 + run.floor * 5 + (outcome === 'victory' ? 25 : 0);
+  const crystals = Math.round(baseCrystals * (1 + resonance.crystalBonusPct / 100));
   meta.crystals += crystals;
   meta.stats.runs++;
   if (outcome === 'victory') meta.stats.victories++;

@@ -1,15 +1,20 @@
+import { heroClassById } from '../dungeon/classes';
 import { Combat, type CombatEvent } from '../dungeon/combat';
+import { syncMetaUnlocks } from '../dungeon/meta';
 import { FLOORS, instantiate, monsterById } from '../dungeon/monsters';
+import { relicById } from '../dungeon/relics';
+import { computeResonance } from '../dungeon/resonance';
 import {
   POTION_HEAL,
+  combatOptionsFor,
   completeFight,
-  damageMultFor,
   endRun,
   fightDifficulty,
   nodeById,
   timerScaleFor,
   usePotion,
 } from '../dungeon/run';
+import { achievementById } from '../game/achievements';
 import { dateKey } from '../game/daily';
 import { noteWeakness, recordNoteResult } from '../game/mastery';
 import { type GameSpec, sessionConfigFor } from '../game/modes';
@@ -136,9 +141,13 @@ export class FightController {
     this.session = new GameSession(sessionConfigFor(this.spec, settings), generator);
 
     const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon));
-    this.combat = new Combat(this.session, run.hero, monster, {
-      damageMult: damageMultFor(app.profile.dungeon),
-    });
+    const resonance = computeResonance(app.profile);
+    this.combat = new Combat(
+      this.session,
+      run.hero,
+      monster,
+      combatOptionsFor(run, app.profile.dungeon, resonance),
+    );
 
     this.renderOpts = {
       noteNames: settings.noteNames,
@@ -150,7 +159,13 @@ export class FightController {
     };
 
     this.renderer = new GameRenderer($(root, '.score-canvas') as HTMLCanvasElement, this.session, app.hub, this.renderOpts);
-    this.battle = new BattleRenderer($(root, '.battle') as HTMLCanvasElement, this.combat, monster, floor.theme);
+    this.battle = new BattleRenderer(
+      $(root, '.battle') as HTMLCanvasElement,
+      this.combat,
+      monster,
+      floor.theme,
+      run.classId,
+    );
     this.battle.intro(def.tier === 'boss' ? `BOSS: ${def.name}` : `A wild ${def.name} appears!`, def.taunt);
 
     this.unsubscribers.push(
@@ -175,9 +190,13 @@ export class FightController {
     this.el.potion.addEventListener('click', () => {
       this.el.potion.blur();
       if (this.paused || this.combat.outcome !== null) return;
-      if (usePotion(run.hero)) {
+      const beforeShield = run.hero.shield ?? 0;
+      if (usePotion(run.hero, this.session)) {
         this.app.audio.heal();
         this.battle.showHeal(POTION_HEAL);
+        if ((run.hero.shield ?? 0) > beforeShield) {
+          this.battle.showShield((run.hero.shield ?? 0) - beforeShield);
+        }
         this.updateHud();
       }
     });
@@ -382,16 +401,36 @@ export class FightController {
         const report = applySession(this.app.profile, this.spec, summary, dateKey());
         reward.xp = report.xpGained;
         this.notifyProgress(report);
+        this.notifyMetaUnlocks();
         this.app.save();
         this.app.show('dungeon');
       } else {
         const report = applySession(this.app.profile, this.spec, summary, dateKey());
         this.notifyProgress(report);
-        const runSummary = endRun(this.app.profile.dungeon, run, 'defeat');
+        const postRes = computeResonance(this.app.profile);
+        const runSummary = endRun(this.app.profile.dungeon, run, 'defeat', postRes);
+        this.notifyMetaUnlocks();
         this.app.save();
         this.app.showDungeonRunEnd(runSummary);
       }
     }, outcome === 'victory' ? 1300 : 1600);
+  }
+
+  private notifyMetaUnlocks(): void {
+    const unlocked = syncMetaUnlocks(this.app.profile.dungeon, computeResonance(this.app.profile));
+    for (const cid of unlocked.classes) {
+      const cls = heroClassById(cid);
+      this.app.toast(cls.icon, `Class Unlocked: ${cls.name}`, cls.passiveName);
+    }
+    for (const rid of unlocked.relics) {
+      const r = relicById(rid);
+      this.app.toast(r.icon, `Relic Unlocked: ${r.name}`, r.description);
+    }
+    const clsAch = achievementById('dungeon-class-unlock');
+    if (clsAch && !this.app.profile.achievements[clsAch.id] && this.app.profile.dungeon.unlockedClasses.length >= 2) {
+      this.app.profile.achievements[clsAch.id] = Date.now();
+      this.app.toast(clsAch.icon, `Achievement: ${clsAch.name}`, clsAch.description);
+    }
   }
 
   private notifyProgress(report: ReturnType<typeof applySession>): void {

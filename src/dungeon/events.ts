@@ -7,7 +7,7 @@ export interface EventChoice {
   readonly label: string;
   readonly detail: string;
   canChoose?(hero: HeroState): boolean;
-  apply(hero: HeroState, rng: Rng): string;
+  apply(hero: HeroState, rng: Rng, allowedRelics?: readonly RelicId[]): string;
 }
 
 export interface DungeonEvent {
@@ -27,8 +27,9 @@ function addRelicToHero(hero: HeroState, id: RelicId): void {
   }
 }
 
-function grantRandomRelic(hero: HeroState, rng: Rng): string | null {
-  const pool = RELICS.map((r) => r.id).filter((id) => !hero.relics.includes(id));
+function grantRandomRelic(hero: HeroState, rng: Rng, allowedRelics?: readonly RelicId[]): string | null {
+  const source = allowedRelics ?? RELICS.map((r) => r.id);
+  const pool = source.filter((id) => !hero.relics.includes(id));
   if (pool.length === 0) return null;
   const id = rng.pick(pool);
   addRelicToHero(hero, id);
@@ -88,9 +89,9 @@ export const EVENTS: readonly DungeonEvent[] = [
         label: 'Trade for a keepsake',
         detail: 'Spend 35 gold to receive a random relic.',
         canChoose: (hero) => hero.gold >= 35,
-        apply: (hero, rng) => {
+        apply: (hero, rng, allowedRelics) => {
           hero.gold -= 35;
-          const relic = grantRandomRelic(hero, rng);
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
           if (relic) return `The bard hands you ${relic}!`;
           hero.maxHp += 15;
           hero.hp = Math.min(hero.maxHp, hero.hp + 15);
@@ -132,10 +133,10 @@ export const EVENTS: readonly DungeonEvent[] = [
         id: 'endure',
         label: 'Reach through the beat',
         detail: 'Take 12 damage (min 1 HP left) to claim a random relic.',
-        apply: (hero, rng) => {
+        apply: (hero, rng, allowedRelics) => {
           const loss = Math.min(hero.hp - 1, 12);
           hero.hp = Math.max(1, hero.hp - 12);
-          const relic = grantRandomRelic(hero, rng);
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
           if (relic) return `You snatch ${relic} through the swinging blade (-${loss} HP)!`;
           hero.gold += 60;
           return `You pull out a hidden pouch of 60 gold (-${loss} HP).`;
@@ -232,9 +233,9 @@ export const EVENTS: readonly DungeonEvent[] = [
         label: 'Buy mystery keepsake',
         detail: 'Spend 50 gold for a random relic.',
         canChoose: (hero) => hero.gold >= 50,
-        apply: (hero, rng) => {
+        apply: (hero, rng, allowedRelics) => {
           hero.gold -= 50;
-          const relic = grantRandomRelic(hero, rng);
+          const relic = grantRandomRelic(hero, rng, allowedRelics);
           if (relic) return `Inside the velvet box gleams ${relic}!`;
           hero.gold += 60;
           return 'No unowned relics remain, so the collector refunds you 60 gold.';

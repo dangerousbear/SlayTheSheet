@@ -2,6 +2,7 @@ import type { GameSpec } from './modes';
 import type { Profile } from './profile';
 import type { SessionSummary } from './summary';
 import { ALL_STAGES, totalStars } from './stages';
+import { totalUpgradeRanks } from '../dungeon/meta';
 
 export interface AchievementContext {
   summary: SessionSummary;
@@ -188,6 +189,20 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
     name: 'Conqueror of Discord',
     description: 'Conquer all three floors of the Dungeon of Discord.',
     check: ({ profile }) => profile.dungeon.stats.victories >= 1,
+  },
+  {
+    id: 'dungeon-class-unlock',
+    icon: '🎭',
+    name: 'Multi-Class Maestro',
+    description: 'Unlock a second Hero Class in the Dungeon.',
+    check: ({ profile }) => profile.dungeon.unlockedClasses.length >= 2,
+  },
+  {
+    id: 'dungeon-talents-5',
+    icon: '✨',
+    name: 'Constellation Seeker',
+    description: 'Invest 5 total ranks in the Dungeon Talent Tree.',
+    check: ({ profile }) => totalUpgradeRanks(profile.dungeon) >= 5,
   },
 ];
 

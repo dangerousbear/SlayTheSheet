@@ -115,7 +115,7 @@ describe('dungeon run flow, pathing, events, and economy', () => {
     meta.upgrades.supplies = 1;
     const run = createRun(42, 'beginner', presetById('beginner').settings, meta);
     expect(run.hero.maxHp).toBe(120);
-    expect(run.hero.potions).toBe(1);
+    expect(run.hero.potions).toBe(2); // 1 from Knight-Bard + 1 from Alchemist Kit
 
     const row0 = availableNodes(run);
     expect(row0.length).toBeGreaterThanOrEqual(3);
@@ -171,7 +171,7 @@ describe('dungeon run flow, pathing, events, and economy', () => {
     expect(buyRelic(run, wanted)).toBe(false);
 
     expect(buyPotion(run)).toBe(true);
-    expect(run.hero.potions).toBe(1);
+    expect(run.hero.potions).toBe(2); // 1 starter + 1 purchased
     run.hero.potions = MAX_POTIONS;
     expect(buyPotion(run)).toBe(false);
     run.hero.gold = POTION_PRICE - 1;
@@ -186,9 +186,10 @@ describe('dungeon run flow, pathing, events, and economy', () => {
     expect(run.hero.hp).toBe(85);
     expect(usePotion(run.hero)).toBe(false);
 
+    const maxHpBeforeTrain = run.hero.maxHp;
     const nextNode = nodeById(run, availableNodes(run)[0].id)!;
     rest(run, nextNode.id, 'train');
-    expect(run.hero.maxHp).toBe(108);
+    expect(run.hero.maxHp).toBe(maxHpBeforeTrain + 8);
 
     // Test mystery event lifecycle
     const evNode = availableNodes(run)[0];

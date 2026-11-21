@@ -1,3 +1,4 @@
+import { type HeroClassId, heroClassById } from '../dungeon/classes';
 import { type Combat, type CombatEvent } from '../dungeon/combat';
 import type { FloorTheme, MonsterInstance, MonsterTrait } from '../dungeon/monsters';
 import { createRng } from '../music/rng';
@@ -68,6 +69,7 @@ export class BattleRenderer {
     private readonly combat: Combat,
     private readonly monster: MonsterInstance,
     private readonly theme: FloorTheme,
+    private readonly heroClassId: HeroClassId = 'bard',
   ) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
@@ -129,6 +131,13 @@ export class BattleRenderer {
     this.burst(hx, hy, '#34d399', 14);
   }
 
+  showShield(amount: number): void {
+    const hx = this.width * 0.24;
+    const hy = this.height * 0.46;
+    this.texts.push(this.float(`+${amount} 🛡️`, hx, hy, '#38bdf8', 17));
+    this.burst(hx, hy, '#38bdf8', 12);
+  }
+
   setFury(active: boolean): void {
     this.furyActive = active;
   }
@@ -167,6 +176,7 @@ export class BattleRenderer {
       lunge: this.heroLunge,
       hurt: this.heroHurt,
       fury: this.combat.hero.hp > 0 && this.furyActive,
+      palette: heroClassById(this.heroClassId).palette,
     });
 
     drawMonster(ctx, this.monster.def.art, this.monster.def.palette, monsterX, baseY, monsterSize, {
@@ -218,12 +228,24 @@ export class BattleRenderer {
       }
       case 'monsterAttack': {
         this.monsterLunge = 1;
-        this.heroHurt = 1;
-        this.shake = 9;
-        this.vignette = 0.85;
-        this.burst(hx, hy, '#ef4444', 16);
-        const tag = event.enraged > 0 ? `-${event.damage} (ENRAGED!)` : `-${event.damage}`;
-        this.texts.push(this.float(tag, hx, hy - 18, '#f87171', event.enraged > 0 ? 20 : 17));
+        this.heroHurt = event.damage > 0 ? 1 : 0.25;
+        this.shake = event.damage > 0 ? 9 : 4;
+        if (event.damage > 0) this.vignette = 0.85;
+        this.burst(hx, hy, event.damage > 0 ? '#ef4444' : '#38bdf8', 16);
+        let tag: string;
+        if (event.blocked > 0 && event.damage === 0) {
+          tag = `BLOCKED! (-${event.blocked} 🛡️)`;
+        } else if (event.blocked > 0) {
+          tag = `-${event.damage} (${event.blocked} blocked)`;
+        } else {
+          tag = event.enraged > 0 ? `-${event.damage} (ENRAGED!)` : `-${event.damage}`;
+        }
+        const color = event.damage === 0 ? '#38bdf8' : '#f87171';
+        this.texts.push(this.float(tag, hx, hy - 18, color, event.enraged > 0 || event.damage === 0 ? 19 : 17));
+        break;
+      }
+      case 'shield': {
+        this.showShield(event.amount);
         break;
       }
       case 'enrage': {
@@ -532,7 +554,10 @@ export class BattleRenderer {
     ctx.font = '700 10px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const label = this.furyActive ? `HP ${hero.hp}/${hero.maxHp} · FURY ×2` : `HP ${hero.hp} / ${hero.maxHp}`;
+    const shield = hero.shield ?? 0;
+    const shieldText = shield > 0 ? ` · 🛡️${shield}` : '';
+    const furyText = this.furyActive ? ' · FURY ×2' : '';
+    const label = `HP ${hero.hp}/${hero.maxHp}${shieldText}${furyText}`;
     ctx.fillText(label, x + w / 2, y + 5 + barH / 2);
     ctx.restore();
   }

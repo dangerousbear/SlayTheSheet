@@ -1,12 +1,26 @@
+import { HERO_CLASSES, type HeroClassId, heroClassById } from '../dungeon/classes';
 import { eventById } from '../dungeon/events';
-import { UPGRADES, buyUpgrade } from '../dungeon/meta';
-import { FLOORS, monsterById } from '../dungeon/monsters';
-import { relicById } from '../dungeon/relics';
+import {
+  RELIC_UNLOCKS,
+  UPGRADES,
+  type UpgradeId,
+  buyUpgrade,
+  isUpgradeUnlocked,
+  respecUpgrades,
+  spentCrystals,
+  syncMetaUnlocks,
+  totalUpgradeRanks,
+  unlockClass,
+  unlockRelic,
+  upgradeById,
+} from '../dungeon/meta';
+import { FLOORS, MONSTERS, monsterById } from '../dungeon/monsters';
+import { RELICS, type RelicId, relicById } from '../dungeon/relics';
+import { computeResonance } from '../dungeon/resonance';
 import {
   FLOOR_COUNT,
   MAX_POTIONS,
   POTION_HEAL,
-  POTION_PRICE,
   type MapNode,
   type NodeType,
   type RunState,
@@ -22,9 +36,12 @@ import {
   nodeById,
   openEvent,
   openShop,
+  potionShopPrice,
   reachableFrom,
+  relicShopPrice,
   resolveEvent,
   rest,
+  shopDiscountFor,
   usePotion,
   visitTreasure,
 } from '../dungeon/run';
@@ -37,6 +54,7 @@ import { type NoteChoice, NoteChoiceController, type NotePrompt, pickPromptNotes
 import { createRng, randomSeed } from '../music/rng';
 import { midiLabel } from '../music/theory';
 import { hydrateMiniStaves } from '../render/miniStaff';
+import { drawHero, drawMonster } from '../render/monsterArt';
 import type { App } from './app';
 import { $, $$, esc } from './html';
 
@@ -53,14 +71,17 @@ const NODE_ICON: Record<NodeType, string> = {
 const NODE_LABEL: Record<NodeType, string> = {
   fight: 'Battle',
   elite: 'Elite Battle',
-  event: 'Mystery',
   treasure: 'Treasure',
+  event: 'Mystery',
   rest: 'Campfire',
   shop: 'Merchant Shop',
   boss: 'Floor Boss',
 };
 
 const LEGEND_TYPES: readonly NodeType[] = ['fight', 'elite', 'event', 'treasure', 'rest', 'shop', 'boss'];
+
+type CampTab = 'heroes' | 'talents' | 'vault' | 'bestiary';
+let campTab: CampTab = 'heroes';
 
 let activePromptCleanup: (() => void) | null = null;
 let registeredApp: App | null = null;
@@ -80,6 +101,22 @@ function setDungeonCleanup(app: App, fn: () => void): void {
       registeredApp = null;
     });
   }
+}
+
+function renderSpriteCanvas(
+  canvas: HTMLCanvasElement,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.clientWidth || Number(canvas.getAttribute('width')) || 80;
+  const h = canvas.clientHeight || Number(canvas.getAttribute('height')) || 80;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  draw(ctx, w, h);
 }
 
 interface PromptEntry {
@@ -234,22 +271,243 @@ function renderSummary(app: App, summary: RunSummary): void {
   );
 }
 
+function renderTalentNode(meta: App['profile']['dungeon'], id: UpgradeId): string {
+  const u = upgradeById(id);
+  const rank = meta.upgrades[id] ?? 0;
+  const unlocked = isUpgradeUnlocked(meta, id);
+  const maxed = rank >= u.maxLevel;
+  const cost = maxed ? 0 : u.cost(rank);
+  const pips = Array.from({ length: u.maxLevel }, (_, i) => `<i class="${i < rank ? 'on' : ''}"></i>`).join('');
+
+  let reqLabel = '';
+  if (!unlocked) {
+    if (u.requires) reqLabel = `Requires ${upgradeById(u.requires).name}`;
+    else if (u.requiresAny) reqLabel = `Requires ${u.requiresAny.map((r) => upgradeById(r).name).join(' or ')}`;
+  }
+
+  return `
+    <div class="card talent-node${!unlocked ? ' locked' : rank > 0 ? ' active' : ''}${maxed ? ' maxed' : ''}">
+      <div class="upgrade-head">
+        <span class="icon">${u.icon}</span>
+        <div>
+          <div class="name">${esc(u.name)}</div>
+          <div class="pips">${pips}</div>
+        </div>
+      </div>
+      <p class="muted">${esc(u.description)}</p>
+      ${reqLabel ? `<div class="talent-req">🔒 ${esc(reqLabel)}</div>` : ''}
+      <button class="btn${unlocked && !maxed && meta.crystals >= cost ? ' primary' : ''}" data-upgrade="${u.id}" ${!unlocked || maxed || meta.crystals < cost ? 'disabled' : ''}>
+        ${!unlocked ? 'Locked' : maxed ? 'MAXED' : `Upgrade · 💎 ${cost}`}
+      </button>
+    </div>`;
+}
+
+function renderCampTabContent(app: App, resonance: ReturnType<typeof computeResonance>): string {
+  const meta = app.profile.dungeon;
+
+  if (campTab === 'heroes') {
+    return `
+      <section class="hero-class-grid">
+        ${HERO_CLASSES.map((cls) => {
+          const unlocked = meta.unlockedClasses.includes(cls.id);
+          const selected = meta.selectedClassId === cls.id;
+          const startHp = cls.baseHp + 10 * (meta.upgrades.vitality ?? 0) + resonance.hpBonus;
+          const startRelic = cls.startRelic ? relicById(cls.startRelic) : null;
+          return `
+            <div class="card class-card${selected ? ' selected' : ''}${!unlocked ? ' locked' : ''}">
+              <div class="class-top">
+                <canvas class="class-portrait" width="80" height="80" data-class-canvas="${cls.id}"></canvas>
+                <div>
+                  <div class="class-name">${cls.icon} ${esc(cls.name)}</div>
+                  <div class="muted" style="font-size:12px">${esc(cls.title)}</div>
+                  <div class="class-stats-row">
+                    <span class="pill">❤️ ${startHp} HP</span>
+                    ${cls.startPotions ? `<span class="pill">🧪 +${cls.startPotions}</span>` : ''}
+                    ${cls.startGold ? `<span class="pill">🪙 +${cls.startGold}</span>` : ''}
+                    ${startRelic ? `<span class="pill" title="${esc(startRelic.description)}">${startRelic.icon} ${esc(startRelic.name)}</span>` : ''}
+                  </div>
+                </div>
+              </div>
+              <div class="class-passive">
+                <b>${esc(cls.passiveName)}</b>
+                <span>${esc(cls.passiveDesc)}</span>
+              </div>
+              <div class="class-foot">
+                ${
+                  selected
+                    ? '<span class="pill selected-pill">✔ Selected Hero</span>'
+                    : unlocked
+                      ? `<button class="btn primary" data-select-class="${cls.id}">Select Hero</button>`
+                      : `<div class="muted" style="font-size:12px">🔓 ${esc(cls.milestoneText)}</div>
+                         <button class="btn${meta.crystals >= cls.unlockCrystals ? ' primary' : ''}" data-unlock-class="${cls.id}" ${meta.crystals < cls.unlockCrystals ? 'disabled' : ''}>
+                           Unlock · 💎 ${cls.unlockCrystals}
+                         </button>`
+                }
+              </div>
+            </div>`;
+        }).join('')}
+      </section>`;
+  }
+
+  if (campTab === 'talents') {
+    const spent = spentCrystals(meta);
+    const totalRanks = totalUpgradeRanks(meta);
+    const maxRanks = UPGRADES.reduce((s, u) => s + u.maxLevel, 0);
+    return `
+      <div class="talent-toolbar">
+        <div class="muted">Invested: <b>${totalRanks} / ${maxRanks}</b> ranks · Unlock child talents by investing 1 rank in their parent.</div>
+        <button class="btn" data-respec ${spent <= 0 ? 'disabled' : ''}>↻ Respec All (Refund 💎 ${spent})</button>
+      </div>
+      <div class="talent-tree">
+        <div class="talent-root">
+          ${renderTalentNode(meta, 'vitality')}
+        </div>
+        <div class="talent-branches">
+          <div class="talent-branch">
+            <div class="branch-head">⏳ Tempo &amp; Defense</div>
+            ${renderTalentNode(meta, 'patience')}
+            ${renderTalentNode(meta, 'aegis')}
+            ${renderTalentNode(meta, 'sanctuary')}
+          </div>
+          <div class="talent-branch">
+            <div class="branch-head">⚔️ Power &amp; Fury</div>
+            ${renderTalentNode(meta, 'strength')}
+            ${renderTalentNode(meta, 'keenEye')}
+            ${renderTalentNode(meta, 'overture')}
+          </div>
+          <div class="talent-branch">
+            <div class="branch-head">🪙 Fortune &amp; Exploration</div>
+            ${renderTalentNode(meta, 'fortune')}
+            <div class="talent-pair">
+              ${renderTalentNode(meta, 'supplies')}
+              ${renderTalentNode(meta, 'haggler')}
+            </div>
+            ${renderTalentNode(meta, 'heirloom')}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  if (campTab === 'vault') {
+    return `
+      <div class="talent-toolbar">
+        <div class="muted">Unlocked in pool: <b>${meta.unlockedRelics.length} / ${RELICS.length}</b> · Discovered in runs: <b>${meta.discoveredRelics.length} / ${RELICS.length}</b></div>
+      </div>
+      <section class="vault-grid">
+        ${RELICS.map((r) => {
+          const unlocked = meta.unlockedRelics.includes(r.id);
+          const discovered = meta.discoveredRelics.includes(r.id);
+          const rule = RELIC_UNLOCKS[r.id];
+          return `
+            <div class="card vault-card${!unlocked ? ' locked' : ''}">
+              <div class="vault-top">
+                <span class="icon">${r.icon}</span>
+                <div>
+                  <div class="name">${esc(r.name)} <span class="rarity ${r.rarity}">${r.rarity}</span></div>
+                  <div class="muted" style="font-size:12px">
+                    ${unlocked ? (discovered ? '✔ Found in runs' : 'Unlocked · Ready to drop') : `🔒 Milestone: ${esc(rule?.milestoneText ?? '')}`}
+                  </div>
+                </div>
+              </div>
+              <p class="muted" style="margin:0;font-size:13px">${esc(r.description)}</p>
+              ${
+                !unlocked && rule
+                  ? `<button class="btn${meta.crystals >= rule.crystals ? ' primary' : ''}" data-unlock-relic="${r.id}" ${meta.crystals < rule.crystals ? 'disabled' : ''}>
+                       Unlock · 💎 ${rule.crystals}
+                     </button>`
+                  : ''
+              }
+            </div>`;
+        }).join('')}
+      </section>`;
+  }
+
+  // Bestiary
+  const defeatedCount = MONSTERS.filter((m) => (meta.defeatedMonsters[m.id] ?? 0) > 0).length;
+  return `
+    <div class="talent-toolbar">
+      <div class="muted">Monsters recorded: <b>${defeatedCount} / ${MONSTERS.length}</b></div>
+    </div>
+    ${FLOORS.map((floor, fi) => {
+      const floorIds = new Set([...floor.normals, ...floor.elites, floor.boss]);
+      const floorMonsters = MONSTERS.filter((m) => floorIds.has(m.id));
+      return `
+        <div class="bestiary-floor">
+          <div class="section-label">Floor ${fi + 1} · ${esc(floor.name)}</div>
+          <div class="bestiary-grid">
+            ${floorMonsters
+              .map((m) => {
+                const slain = meta.defeatedMonsters[m.id] ?? 0;
+                const known = slain > 0;
+                return `
+                  <div class="card bestiary-card${known ? '' : ' unknown'}">
+                    <canvas class="bestiary-sprite" width="80" height="80" data-monster-canvas="${m.id}"></canvas>
+                    <div class="bestiary-info">
+                      <div class="name">${known ? esc(m.name) : '???'} <span class="tier-tag ${m.tier}">${m.tier}</span></div>
+                      ${
+                        known
+                          ? `<div class="muted" style="font-size:12px">❤️ ${m.hp} HP · ⚔️ ${m.damage} DMG${m.traits.length ? ` · ${m.traits.join(', ')}` : ''}</div>
+                             <div class="bestiary-taunt">"${esc(m.taunt)}"</div>
+                             <div class="slain-count">Slain ${slain}×</div>`
+                          : `<div class="muted" style="font-size:12px">Defeat this monster in the dungeon to record its entry.</div>`
+                      }
+                    </div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`;
+    }).join('')}`;
+}
+
 function renderCamp(app: App): void {
   const meta = app.profile.dungeon;
   const stats = meta.stats;
+  const resonance = computeResonance(app.profile);
+  const unlockedNow = syncMetaUnlocks(meta, resonance);
+  if (unlockedNow.classes.length > 0 || unlockedNow.relics.length > 0) {
+    for (const cid of unlockedNow.classes) {
+      const cls = heroClassById(cid);
+      app.toast(cls.icon, `Class Unlocked: ${cls.name}`, cls.passiveName);
+    }
+    for (const rid of unlockedNow.relics) {
+      const r = relicById(rid);
+      app.toast(r.icon, `Relic Unlocked: ${r.name}`, r.description);
+    }
+    unlockMetaAchievements(app);
+    app.save();
+  }
+
   const selectedPreset = presetById(meta.presetId);
+  const activeClass = heroClassById(meta.selectedClassId);
+  const startHp = activeClass.baseHp + 10 * (meta.upgrades.vitality ?? 0) + resonance.hpBonus;
+  const totalRanks = totalUpgradeRanks(meta);
+  const maxRanks = UPGRADES.reduce((s, u) => s + u.maxLevel, 0);
+  const defeatedCount = MONSTERS.filter((m) => (meta.defeatedMonsters[m.id] ?? 0) > 0).length;
 
   app.screen.innerHTML = `
     <div class="screen-title">
       <button class="back" data-back>← Back</button>
       <h1>🗡️ Dungeon of Discord</h1>
-      <span class="pill crystal-pill" style="margin-left:auto">💎 ${meta.crystals} Crystals</span>
+      <div class="camp-pills">
+        <span class="pill resonance-pill" title="Earned across SightReader: mastered notes boost damage, Pianist Level boosts HP, Campaign stars boost Crystal rewards">
+          ✨ +${resonance.damageBonusPct}% DMG · +${resonance.hpBonus} HP · +${resonance.crystalBonusPct}% 💎
+        </span>
+        <span class="pill crystal-pill">💎 ${meta.crystals} Crystals</span>
+      </div>
     </div>
 
     <section class="card dungeon-camp-hero">
-      <div>
-        <h2>Descend with your keyboard</h2>
-        <p class="muted">Navigate 3 Slay-the-Spire floors using your MIDI keyboard. Each branching path displays a sight-reading note — play the note to choose your route, battle monsters on a timer, survive Mystery rooms, and unleash <b>Fury</b> with the sustain pedal.</p>
+      <div class="camp-hero-left">
+        <canvas class="class-portrait" width="88" height="88" data-hero-portrait></canvas>
+        <div>
+          <div class="camp-class-kicker">${activeClass.icon} ${esc(activeClass.name)} · ❤️ ${startHp} Starting HP</div>
+          <h2>Descend with your keyboard</h2>
+          <p class="muted" style="font-size:14px">${esc(activeClass.passiveName)}: ${esc(activeClass.passiveDesc)}</p>
+          <div class="resonance-summary">
+            <b>Sight-Reading Resonance:</b> ${resonance.masteredNotes} mastered notes (+${resonance.damageBonusPct}% DMG) · Lv ${resonance.level} (+${resonance.hpBonus} HP) · ${resonance.campaignStars}★ (+${resonance.crystalBonusPct}% Crystals)
+          </div>
+        </div>
       </div>
       <div class="camp-controls">
         <div class="section-label" style="margin:0 0 8px">Sheet music difficulty</div>
@@ -275,42 +533,74 @@ function renderCamp(app: App): void {
       <div class="stat"><div class="value">${stats.monstersSlain}</div><div class="label">Monsters slain</div></div>
     </section>
 
-    <div class="section-label">Camp Upgrades · Spend 💎 Crystals</div>
-    <section class="upgrade-grid">
-      ${UPGRADES.map((u) => {
-        const level = meta.upgrades[u.id] ?? 0;
-        const maxed = level >= u.maxLevel;
-        const cost = maxed ? 0 : u.cost(level);
-        const pips = Array.from({ length: u.maxLevel }, (_, i) => `<i class="${i < level ? 'on' : ''}"></i>`).join('');
-        return `
-          <div class="card upgrade-card">
-            <div class="upgrade-head">
-              <span class="icon">${u.icon}</span>
-              <div>
-                <div class="name">${esc(u.name)}</div>
-                <div class="pips">${pips}</div>
-              </div>
-            </div>
-            <p class="muted">${esc(u.description)}</p>
-            <button class="btn${!maxed && meta.crystals >= cost ? ' primary' : ''}" data-upgrade="${u.id}" ${maxed || meta.crystals < cost ? 'disabled' : ''}>
-              ${maxed ? 'MAXED' : `Upgrade · 💎 ${cost}`}
-            </button>
-          </div>`;
-      }).join('')}
-    </section>
+    <nav class="camp-tabs">
+      <button class="camp-tab${campTab === 'heroes' ? ' active' : ''}" data-tab="heroes">🛡️ Heroes (${meta.unlockedClasses.length}/${HERO_CLASSES.length})</button>
+      <button class="camp-tab${campTab === 'talents' ? ' active' : ''}" data-tab="talents">✨ Talents (${totalRanks}/${maxRanks})</button>
+      <button class="camp-tab${campTab === 'vault' ? ' active' : ''}" data-tab="vault">📦 Relic Vault (${meta.unlockedRelics.length}/${RELICS.length})</button>
+      <button class="camp-tab${campTab === 'bestiary' ? ' active' : ''}" data-tab="bestiary">📖 Bestiary (${defeatedCount}/${MONSTERS.length})</button>
+    </nav>
+
+    <div class="camp-tab-body">
+      ${renderCampTabContent(app, resonance)}
+    </div>
 
     <details class="card howto" style="margin-top:18px">
       <summary>How Dungeon of Discord works</summary>
       <div class="howto-grid">
         <div><b>🎹 Play to navigate.</b> Every path, campfire choice, relic, and merchant item displays a sight-reading note on a mini-staff. Play that note on your MIDI keyboard (or computer keys) to select it!</div>
         <div><b>⚔️ Note-powered combat.</b> Each correct note strikes the monster. Chords, accidentals, and ledger-line notes score <b>Critical Hits</b> (×1.5)! Wrong notes enrage the monster; pedal unleashes <b>Fury</b> (×2 damage).</div>
-        <div><b>🗺️ Slay-the-Spire paths.</b> Plan ahead across Battles, Elites, Mystery rooms, guaranteed mid-floor Treasure, Campfires, and Shops. Hover any path to preview where it leads.</div>
+        <div><b>✨ Metaprogression &amp; Resonance.</b> Unlock Hero Classes, invest in the Constellation Talent Tree (free Respec anytime!), grow your Relic Vault, and gain permanent Resonance from note mastery, Pianist Level, and Campaign stars.</div>
       </div>
     </details>`;
 
+  // Draw active portrait & tab canvases
+  const portraitCanvas = app.screen.querySelector<HTMLCanvasElement>('[data-hero-portrait]');
+  if (portraitCanvas) {
+    renderSpriteCanvas(portraitCanvas, (ctx, w, h) => {
+      drawHero(ctx, w * 0.46, h * 0.88, Math.min(w, h) * 0.62, {
+        t: 0,
+        lunge: 0,
+        hurt: 0,
+        fury: false,
+        palette: activeClass.palette,
+      });
+    });
+  }
+  for (const canvas of app.screen.querySelectorAll<HTMLCanvasElement>('[data-class-canvas]')) {
+    const cls = heroClassById(canvas.dataset.classCanvas as HeroClassId);
+    renderSpriteCanvas(canvas, (ctx, w, h) => {
+      drawHero(ctx, w * 0.46, h * 0.88, Math.min(w, h) * 0.62, {
+        t: 0,
+        lunge: 0,
+        hurt: 0,
+        fury: false,
+        palette: cls.palette,
+      });
+    });
+  }
+  for (const canvas of app.screen.querySelectorAll<HTMLCanvasElement>('[data-monster-canvas]')) {
+    const m = monsterById(canvas.dataset.monsterCanvas!);
+    renderSpriteCanvas(canvas, (ctx, w, h) => {
+      drawMonster(ctx, m.art, m.palette, w * 0.5, h * 0.84, Math.min(w, h) * 0.62, {
+        t: 0,
+        windup: 0,
+        hurt: 0,
+        dying: 0,
+        crown: m.crown,
+      });
+    });
+  }
+
   const descend = () => {
     const preset = presetById(meta.presetId);
-    meta.activeRun = createRun(randomSeed(), preset.id, cloneSettings(preset.settings), meta);
+    meta.activeRun = createRun(
+      randomSeed(),
+      preset.id,
+      cloneSettings(preset.settings),
+      meta,
+      Date.now(),
+      computeResonance(app.profile),
+    );
     app.save();
     renderDungeon(app);
   };
@@ -324,10 +614,61 @@ function renderCamp(app: App): void {
     });
   }
   $(app.screen, '[data-descend]').addEventListener('click', descend);
+
+  for (const btn of $$(app.screen, '[data-tab]')) {
+    btn.addEventListener('click', () => {
+      campTab = btn.dataset.tab as CampTab;
+      renderDungeon(app);
+    });
+  }
+
+  for (const btn of $$(app.screen, '[data-select-class]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.selectClass as HeroClassId;
+      if (meta.unlockedClasses.includes(id)) {
+        meta.selectedClassId = id;
+        app.audio.star(1);
+        app.save();
+        renderDungeon(app);
+      }
+    });
+  }
+  for (const btn of $$(app.screen, '[data-unlock-class]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.unlockClass as HeroClassId;
+      if (unlockClass(meta, id)) {
+        meta.selectedClassId = id;
+        app.audio.levelUp();
+        unlockMetaAchievements(app);
+        app.save();
+        renderDungeon(app);
+      }
+    });
+  }
   for (const btn of $$(app.screen, '[data-upgrade]')) {
     btn.addEventListener('click', () => {
-      if (buyUpgrade(meta, btn.dataset.upgrade as (typeof UPGRADES)[number]['id'])) {
+      if (buyUpgrade(meta, btn.dataset.upgrade as UpgradeId)) {
         app.audio.star(1);
+        unlockMetaAchievements(app);
+        app.save();
+        renderDungeon(app);
+      }
+    });
+  }
+  app.screen.querySelector('[data-respec]')?.addEventListener('click', () => {
+    const refunded = respecUpgrades(meta);
+    if (refunded > 0) {
+      app.audio.heal();
+      app.toast('↻', 'Talents Reset', `Refunded ${refunded} 💎 Crystals`);
+      app.save();
+      renderDungeon(app);
+    }
+  });
+  for (const btn of $$(app.screen, '[data-unlock-relic]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.unlockRelic as RelicId;
+      if (unlockRelic(meta, id)) {
+        app.audio.star(2);
         app.save();
         renderDungeon(app);
       }
@@ -350,7 +691,7 @@ function nodeDetail(node: MapNode): { title: string; detail: string } {
   }
   if (node.type === 'event') return { title: 'Mystery Room', detail: 'Random encounter' };
   if (node.type === 'treasure') return { title: 'Treasure Chest', detail: 'Gold & Relic' };
-  if (node.type === 'rest') return { title: 'Campfire', detail: 'Heal 30% or +8 Max HP' };
+  if (node.type === 'rest') return { title: 'Campfire', detail: 'Heal or Train' };
   if (node.type === 'shop') return { title: 'Merchant Shop', detail: 'Spend gold on relics' };
   return { title: NODE_LABEL[node.type], detail: '' };
 }
@@ -358,6 +699,7 @@ function nodeDetail(node: MapNode): { title: string; detail: string } {
 function renderActiveRun(app: App, run: RunState): void {
   const floorDef = FLOORS[run.floor] ?? FLOORS[0];
   const hero = run.hero;
+  const cls = heroClassById(run.classId);
   const availNodes = availableNodes(run);
   const availMap = new Map(availNodes.map((n, i) => [n.id, i + 1]));
   const hpPct = Math.round((hero.hp / hero.maxHp) * 100);
@@ -373,7 +715,7 @@ function renderActiveRun(app: App, run: RunState): void {
 
     <section class="card dungeon-status">
       <div class="hero-hp-wrap">
-        <div class="hp-label">❤️ HP <b>${hero.hp} / ${hero.maxHp}</b></div>
+        <div class="hp-label"><span>${cls.icon} ${esc(cls.name)} · ❤️ HP</span> <b>${hero.hp} / ${hero.maxHp}</b></div>
         <div class="hp-bar"><i style="width:${hpPct}%"></i></div>
       </div>
       <div class="status-pills">
@@ -527,7 +869,6 @@ function renderActiveRun(app: App, run: RunState): void {
     });
   }
 
-  // Interactive Spire path preview & legend highlights
   const svg = app.screen.querySelector<SVGSVGElement>('.dungeon-map');
   if (svg) {
     const clearPreview = () => {
@@ -690,9 +1031,11 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
   if (!reward) return;
 
   const finishClaim = (relicId: (typeof reward.relicChoices)[number] | null) => {
-    const res = claimReward(run, relicId);
+    const res = claimReward(run, relicId, app.profile.dungeon);
     if (res === 'victory') {
-      const summary = endRun(app.profile.dungeon, run, 'victory');
+      const resonance = computeResonance(app.profile);
+      const summary = endRun(app.profile.dungeon, run, 'victory', resonance);
+      syncMetaUnlocks(app.profile.dungeon, resonance);
       unlockMetaAchievements(app);
       app.save();
       renderDungeon(app, summary);
@@ -765,7 +1108,14 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
 }
 
 function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement): void {
-  const healAmt = Math.round(run.hero.maxHp * 0.3);
+  const meta = app.profile.dungeon;
+  const frac =
+    0.3 +
+    (heroClassById(run.classId).id === 'bard' ? 0.1 : 0) +
+    ((meta.upgrades.sanctuary ?? 0) > 0 ? 0.15 : 0);
+  const healAmt = Math.round(run.hero.maxHp * frac);
+  const trainGain = 8 + ((meta.upgrades.sanctuary ?? 0) > 0 ? 4 : 0);
+
   host.innerHTML = `
     <div class="overlay dungeon-modal">
       <div class="panel">
@@ -776,7 +1126,7 @@ function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement
           <canvas class="mini-staff" width="96" height="64" data-mini-staff="heal"></canvas>
         </button>
         <button class="btn note-btn" data-train>
-          <span>💪 Train · +8 Max HP (and heal 8)</span>
+          <span>💪 Train · +${trainGain} Max HP (and heal ${trainGain})</span>
           <canvas class="mini-staff" width="96" height="64" data-mini-staff="train"></canvas>
         </button>
         <div class="midi-feedback muted" data-midi-feedback>Play the matching note on your keyboard.</div>
@@ -784,13 +1134,13 @@ function showRestModal(app: App, run: RunState, node: MapNode, host: HTMLElement
     </div>`;
 
   const pickHeal = () => {
-    rest(run, node.id, 'heal');
+    rest(run, node.id, 'heal', meta);
     app.audio.heal();
     app.save();
     renderDungeon(app);
   };
   const pickTrain = () => {
-    rest(run, node.id, 'train');
+    rest(run, node.id, 'train', meta);
     app.audio.star(1);
     app.save();
     renderDungeon(app);
@@ -840,7 +1190,7 @@ function showEventModal(app: App, run: RunState, host: HTMLElement): void {
     for (const btn of $$(host, '[data-ev-choice]')) {
       const id = btn.dataset.evChoice!;
       const pick = () => {
-        if (resolveEvent(run, id, createRng(randomSeed())) !== null) {
+        if (resolveEvent(run, id, createRng(randomSeed()), app.profile.dungeon) !== null) {
           app.audio.star(1);
           app.save();
           renderDungeon(app);
@@ -880,13 +1230,15 @@ function showEventModal(app: App, run: RunState, host: HTMLElement): void {
 function showShopModal(app: App, run: RunState, host: HTMLElement): void {
   const stock = run.shopStock;
   if (!stock) return;
-
-  const canBuyPotion = run.hero.potions < MAX_POTIONS && run.hero.gold >= POTION_PRICE;
+  const meta = app.profile.dungeon;
+  const potionCost = potionShopPrice(meta);
+  const discounted = shopDiscountFor(meta) < 1;
+  const canBuyPotion = run.hero.potions < MAX_POTIONS && run.hero.gold >= potionCost;
 
   host.innerHTML = `
     <div class="overlay dungeon-modal">
       <div class="panel shop-panel">
-        <h2>🛒 Dungeon Merchant</h2>
+        <h2>🛒 Dungeon Merchant${discounted ? ' <span class="badge">DISCOUNT</span>' : ''}</h2>
         <div class="reward-loot">
           <span class="pill">🪙 ${run.hero.gold} Gold</span>
           <span class="pill">🧪 ${run.hero.potions} / ${MAX_POTIONS} Potions</span>
@@ -896,7 +1248,8 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
             .map((id) => {
               const r = relicById(id);
               const sold = stock.sold.includes(id);
-              const canBuy = !sold && run.hero.gold >= r.price;
+              const price = relicShopPrice(id, meta);
+              const canBuy = !sold && run.hero.gold >= price;
               return `
                 <button class="relic-card" data-buy-relic="${r.id}" ${canBuy ? '' : 'disabled'}>
                   <span class="icon">${r.icon}</span>
@@ -904,7 +1257,7 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
                     <div class="name">${esc(r.name)}</div>
                     <div class="desc">${esc(r.description)}</div>
                   </div>
-                  <span class="price">${sold ? 'SOLD' : `🪙 ${r.price}`}</span>
+                  <span class="price">${sold ? 'SOLD' : `🪙 ${price}`}</span>
                   ${canBuy ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="buy:${r.id}"></canvas>` : ''}
                 </button>`;
             })
@@ -915,7 +1268,7 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
               <div class="name">Healing Potion</div>
               <div class="desc">Restores ${POTION_HEAL} HP during a fight or on the map.</div>
             </div>
-            <span class="price">${run.hero.potions >= MAX_POTIONS ? 'FULL' : `🪙 ${POTION_PRICE}`}</span>
+            <span class="price">${run.hero.potions >= MAX_POTIONS ? 'FULL' : `🪙 ${potionCost}`}</span>
             ${canBuyPotion ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="potion"></canvas>` : ''}
           </button>
         </div>
@@ -931,7 +1284,7 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
   for (const btn of $$(host, '[data-buy-relic]')) {
     const id = btn.dataset.buyRelic as (typeof stock.relics)[number];
     const buy = () => {
-      if (buyRelic(run, id)) {
+      if (buyRelic(run, id, meta)) {
         app.audio.star(1);
         app.save();
         renderDungeon(app);
@@ -942,7 +1295,7 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
   }
 
   const getPotion = () => {
-    if (buyPotion(run)) {
+    if (buyPotion(run, meta)) {
       app.audio.heal();
       app.save();
       renderDungeon(app);
@@ -974,7 +1327,9 @@ function showAbandonModal(app: App, run: RunState, host: HTMLElement): void {
       </div>
     </div>`;
   $(host, '[data-confirm-abandon]').addEventListener('click', () => {
-    const summary = endRun(app.profile.dungeon, run, 'abandoned');
+    const resonance = computeResonance(app.profile);
+    const summary = endRun(app.profile.dungeon, run, 'abandoned', resonance);
+    syncMetaUnlocks(app.profile.dungeon, resonance);
     app.save();
     renderDungeon(app, summary);
   });
@@ -1023,7 +1378,7 @@ function unlockMetaAchievements(app: App): void {
     seed: null,
     timed: false,
   };
-  for (const id of ['dungeon-boss', 'dungeon-victory']) {
+  for (const id of ['dungeon-boss', 'dungeon-victory', 'dungeon-class-unlock', 'dungeon-talents-5']) {
     const a = achievementById(id);
     if (a && !app.profile.achievements[a.id] && a.check({ summary: dummySummary, spec: dummySpec, profile: app.profile })) {
       app.profile.achievements[a.id] = now;
