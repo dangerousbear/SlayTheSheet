@@ -256,7 +256,7 @@ export class App {
     const kb = this.effectiveKeyboardInfo();
     const streak = this.profile.streak;
     this.header.innerHTML = `
-      <button class="brand" data-home>🎹 <span>Sight<b>Reader</b></span></button>
+      <button class="brand" data-home>🎹 <span>Slay the <b>Sheet</b></span></button>
       <div class="topbar-right">
         <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Active range: ${esc(kb.label)} · Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
         <button class="pill" data-header-bgm title="${this.profile.settings.bgm ? 'Background music on — click to mute' : 'Background music muted — click to turn on'}" aria-pressed="${this.profile.settings.bgm}">${this.profile.settings.bgm ? '🎵 Music' : '🔇 Muted'}</button>

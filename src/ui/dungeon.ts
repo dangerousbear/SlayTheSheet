@@ -580,7 +580,7 @@ function renderCamp(app: App): void {
       <button class="back" data-back>← Back</button>
       <h1>🗡️ Dungeon of Discord</h1>
       <div class="camp-pills">
-        <span class="pill resonance-pill" title="Earned across SightReader: mastered notes boost damage, Pianist Level boosts HP, Campaign stars boost Crystal rewards">
+        <span class="pill resonance-pill" title="Earned across Slay the Sheet: mastered notes boost damage, Pianist Level boosts HP, Campaign stars boost Crystal rewards">
           ✨ +${resonance.damageBonusPct}% DMG · +${resonance.hpBonus} HP · +${resonance.crystalBonusPct}% 💎
         </span>
         <span class="pill crystal-pill">💎 ${meta.crystals} Crystals</span>

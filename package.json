@@ -1,5 +1,5 @@
 {
-  "name": "sight-reader-game",
+  "name": "slay-the-sheet",
   "private": true,
   "version": "0.1.0",
   "description": "A game that teaches piano sight reading: generated sheet music played on a MIDI keyboard.",
