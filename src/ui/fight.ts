@@ -99,6 +99,7 @@ export class FightController {
     flowBar: HTMLElement;
     bpmChip: HTMLElement;
     countdown: HTMLElement;
+    keyCard: HTMLElement;
     stagingPrompt: HTMLElement;
     readyStaff: HTMLCanvasElement;
     readyFeedback: HTMLElement;
@@ -253,6 +254,7 @@ export class FightController {
       flowBar: $(root, '.meter.flow i'),
       bpmChip: $(root, '[data-fight-bpm]'),
       countdown: $(root, '[data-battle-countdown]'),
+      keyCard: $(root, '.countdown-key-card'),
       stagingPrompt: $(root, '[data-staging-prompt]'),
       readyStaff: $(root, '[data-ready-staff]') as HTMLCanvasElement,
       readyFeedback: $(root, '[data-ready-feedback]'),
@@ -526,6 +528,7 @@ export class FightController {
     clearTimeout(this.readyWrongTimer);
     this.phase = 'countdown';
     this.renderOpts.fogNotes = false;
+    this.el.keyCard.classList.add('hidden');
     this.el.stagingPrompt.classList.add('hidden');
     this.el.countdownDigit.classList.remove('hidden');
 
