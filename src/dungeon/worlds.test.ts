@@ -28,6 +28,7 @@ describe('World Reading Curriculum Layer', () => {
 
       run.floor = 0;
       const dStart = fightDifficulty(run, act1StartNode);
+      expect(dStart.bpm).toBeGreaterThan(world.base.bpm);
       run.floor = 2;
       const dEnd = fightDifficulty(run, act3BossNode);
 

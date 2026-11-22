@@ -81,8 +81,8 @@ const RHYTHM_PATTERNS: RhythmPattern[] = [
   { level: 3, durations: [3, 1], weight: 0.5 },
 ];
 
-/** Relative likelihood of melodic intervals (index = letter steps). Steps dominate, like real melodies. */
-const INTERVAL_WEIGHTS = [0.3, 3, 2.2, 1.4, 1.1, 0.9, 0.8, 0.8, 0.6, 0.5];
+/** Relative likelihood of melodic intervals (index = letter steps). Repeats and close steps dominate. */
+const INTERVAL_WEIGHTS = [1.4, 4.2, 2.6, 1.1, 0.75, 0.55, 0.45, 0.4, 0.3, 0.25];
 
 const ADAPTATION_DELTAS: Record<PerformanceOutcome, number> = {
   perfect: 0.06,
@@ -574,8 +574,8 @@ export class MusicGenerator implements MusicSource {
     const center = (lo + hi) / 2;
     const halfSpan = Math.max(1, (hi - lo) / 2);
     const maxLeap = this.effectiveMaxLeap();
-    // Harder settings flatten the interval curve so leaps appear more often.
-    const leapiness = Math.min(0.6, Math.max(0, (maxLeap - 3) / 8));
+    // Harder settings flatten the interval curve moderately so leaps still accent close steps.
+    const leapiness = Math.min(0.45, Math.max(0, (maxLeap - 3) / 10));
     const candidates: number[] = [];
     const weights: number[] = [];
     const scaleFilter = this.settings.scaleFilter ?? 'diatonic';
@@ -591,6 +591,7 @@ export class MusicGenerator implements MusicSource {
         const interval = Math.abs(index - last);
         if (interval > maxLeap) continue;
         weight = Math.pow(INTERVAL_WEIGHTS[Math.min(interval, INTERVAL_WEIGHTS.length - 1)], 1 - leapiness);
+        if (interval === 0 && this.sameRepeat[clef] >= 3) weight *= 0.25;
       }
       if (scaleFilter === 'blues') {
         weight *= relDeg === 3 || relDeg === 6 ? 0.15 : 2.4;

@@ -458,6 +458,8 @@ export function fightDepth(run: RunState, node: Pick<MapNode, 'row' | 'type'>): 
   return actBase + rowStep + tierStep;
 }
 
+export const FIGHT_TEMPO_BOOST = 1.08;
+
 export function fightDifficulty(run: RunState, node: MapNode): DifficultySettings {
   const s = cloneSettings(run.difficulty);
   const world = runWorld(run);
@@ -502,8 +504,9 @@ export function fightDifficulty(run: RunState, node: MapNode): DifficultySetting
     s.graceChance = Math.min(0.45, Number(((s.graceChance ?? 0) + world.ramp.graceChance * progress).toFixed(3)));
   }
 
-  // 9. Small BPM climb across the 3 acts
-  s.bpm = Math.min(126, Math.round(s.bpm + world.ramp.bpm * progress));
+  // 9. Small BPM climb across the 3 acts (with slightly brisker fight tempo)
+  const rawBpm = (s.bpm + world.ramp.bpm * progress) * FIGHT_TEMPO_BOOST;
+  s.bpm = world.index === 1 ? Math.min(62, Math.round(rawBpm)) : Math.min(136, Math.round(rawBpm));
 
   // 10. Astral Spire biome challenge aura (gentle within the World's band)
   if (runBiome(run).id === 'astral') {
@@ -535,7 +538,7 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   // 2. Monster tempo trade-off bounded near the room's BPM
   const scaledBpm = Math.round(s.bpm * (m.bpmMult ?? 1) + (m.bpmDelta ?? 0));
   const minBpm = Math.max(38, s.bpm - 14);
-  const maxBpm = world.index === 1 ? Math.min(64, s.bpm + 12) : Math.min(134, s.bpm + 16);
+  const maxBpm = world.index === 1 ? Math.min(64, s.bpm + 12) : Math.min(144, s.bpm + 16);
   s.bpm = clamp(scaledBpm, minBpm, maxBpm);
 
   // 3. Harmonic chords bounded by World tier (slow brutish monsters trade speed for light 2-note chords in W2–W3)

@@ -558,4 +558,20 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     }
     expect(offBeatBars).toBeGreaterThan(5);
   });
+
+  it('favors repeated notes and close intervals in standard free melodies without getting stuck on long repeats', () => {
+    const { diffs } = stepDiffs(generate(monoTreble({ melodicStyle: 'free', maxLeap: 5 }), 48, 303).events);
+    const closeSteps = diffs.filter((d) => Math.abs(d) <= 2).length;
+    const repeats = diffs.filter((d) => d === 0).length;
+    expect(closeSteps / diffs.length).toBeGreaterThanOrEqual(0.65);
+    expect(repeats).toBeGreaterThanOrEqual(10);
+
+    let consecutiveZero = 0;
+    let maxConsecutiveZero = 0;
+    for (const d of diffs) {
+      consecutiveZero = d === 0 ? consecutiveZero + 1 : 0;
+      maxConsecutiveZero = Math.max(maxConsecutiveZero, consecutiveZero);
+    }
+    expect(maxConsecutiveZero).toBeLessThanOrEqual(5);
+  });
 });

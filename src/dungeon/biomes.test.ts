@@ -12,6 +12,7 @@ import { createDungeonProfile } from './meta';
 import { BIOMES, MONSTERS, biomeById, biomesForAct, bossesForAct, instantiate, monsterById } from './monsters';
 import { BOSS_RELICS, STANDARD_RELICS, relicById } from './relics';
 import {
+  FIGHT_TEMPO_BOOST,
   claimReward,
   combatOptionsFor,
   completeFight,
@@ -419,7 +420,7 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     expect(d0.maxLeap).toBe(2);
     expect(d0.accidentalChance).toBe(0);
     expect(d0.maxChordSize).toBe(1);
-    expect(d0.bpm).toBe(48);
+    expect(d0.bpm).toBe(Math.round(worldById('w1').base.bpm * FIGHT_TEMPO_BOOST));
 
     const bossAct1Node = { ...w1Run.map.rows[w1Run.map.rows.length - 1][0], row: 11, type: 'boss' as const };
     const bossAct3Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
