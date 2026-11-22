@@ -593,6 +593,7 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   if (m.melodicStyle) s.melodicStyle = m.melodicStyle;
   if (m.accidentalBias) s.accidentalBias = m.accidentalBias;
   if (m.chordVoicing) s.chordVoicing = m.chordVoicing;
+  if (m.scaleFilter) s.scaleFilter = m.scaleFilter;
 
   return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
 }

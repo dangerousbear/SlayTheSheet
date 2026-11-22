@@ -380,4 +380,108 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     for (let t = 0; t < 8; t++) session.update(100); // skips past beat 1 note (690ms) at 500ms/beat -> 1 miss
     expect(logged).toEqual(['wrong', 'perfect', 'miss']);
   });
+
+  it('supports pentatonic, blues, harmonicMinor, scaleRun, echo, tritone, atonal, inversions, clusters, and syncopated styles', () => {
+    const baseCfg = (extra: Partial<DifficultySettings>) =>
+      settingsWith({
+        clefMode: 'treble',
+        keys: ['C'],
+        trebleRange: [d('C4'), d('E5')],
+        accidentalChance: 0,
+        chordChance: 0,
+        maxChordSize: 1,
+        maxLeap: 5,
+        rhythm: 2,
+        keyboardRange: [48, 84],
+        ...extra,
+      });
+
+    // 1. Pentatonic restricts to C D E G A (pitch classes 0, 2, 4, 7, 9)
+    const pent = generate(baseCfg({ scaleFilter: 'pentatonic' }), 24, 101).events;
+    const pentPcs = new Set(pent.flatMap((e) => e.notes).map((n) => n.midi % 12));
+    for (const pc of pentPcs) expect([0, 2, 4, 7, 9]).toContain(pc);
+
+    // 2. Blues & harmonicMinor stay within bounds and emit expected accidental colors
+    const blues = generate(baseCfg({ scaleFilter: 'blues', accidentalChance: 0.4, rhythmStyle: 'dotted' }), 24, 102).events;
+    const harmonic = generate(baseCfg({ scaleFilter: 'harmonicMinor', accidentalChance: 0.5 }), 24, 103).events;
+    expect(blues.some((e) => e.notes.some((n) => n.accidental !== null))).toBe(true);
+    expect(harmonic.some((e) => e.notes.some((n) => n.pitch.step === 4 && n.pitch.alter === 1))).toBe(true);
+
+    // 3. scaleRun creates longer consecutive stepwise runs than free
+    const countStepwise = (events: NoteEvent[]) => {
+      let c = 0;
+      for (let i = 1; i < events.length; i++) {
+        if (Math.abs(diatonicIndex(events[i].notes[0].pitch) - diatonicIndex(events[i - 1].notes[0].pitch)) === 1) c++;
+      }
+      return c;
+    };
+    const freeRun = countStepwise(generate(baseCfg({ melodicStyle: 'free' }), 30, 104).events);
+    const scalarRun = countStepwise(generate(baseCfg({ melodicStyle: 'scaleRun' }), 30, 104).events);
+    expect(scalarRun).toBeGreaterThan(freeRun);
+
+    // 4. echo stays inside range and maxLeap cleanly
+    const echoEvents = generate(baseCfg({ melodicStyle: 'echo', rhythm: 0, maxLeap: 4 }), 16, 105).events;
+    expect(echoEvents).toHaveLength(64);
+    for (let i = 1; i < echoEvents.length; i++) {
+      const idx = diatonicIndex(echoEvents[i].notes[0].pitch);
+      const prevIdx = diatonicIndex(echoEvents[i - 1].notes[0].pitch);
+      expect(idx).toBeGreaterThanOrEqual(d('C4'));
+      expect(idx).toBeLessThanOrEqual(d('E5'));
+      expect(Math.abs(idx - prevIdx)).toBeLessThanOrEqual(4);
+    }
+
+    // 5. tritone emphasizes 6-semitone intervals
+    const triEvents = generate(baseCfg({ melodicStyle: 'tritone', accidentalChance: 0.45 }), 32, 106).events;
+    let tritones = 0;
+    for (let i = 1; i < triEvents.length; i++) {
+      if (Math.abs(triEvents[i].notes[0].midi - triEvents[i - 1].notes[0].midi) % 12 === 6) tritones++;
+    }
+    expect(tritones).toBeGreaterThan(6);
+
+    // 6. atonal covers all 12 chromatic pitch classes while keeping bounds & maxLeap
+    const atonalEvents = generate(baseCfg({ melodicStyle: 'atonal', accidentalChance: 0.4, maxLeap: 6 }), 12, 107).events;
+    const atonalPcs = new Set(atonalEvents.map((e) => e.notes[0].midi % 12));
+    expect(atonalPcs.size).toBe(12);
+    for (const e of atonalEvents) {
+      expect(e.notes[0].midi).toBeGreaterThanOrEqual(48);
+      expect(e.notes[0].midi).toBeLessThanOrEqual(84);
+    }
+
+    // 7. inversions cycles root / 1st / 2nd inversion intervals (outer spans 4, 5, 5 + middle diff)
+    const invEvents = generate(
+      baseCfg({ chordVoicing: 'inversions', chordChance: 1, maxChordSize: 3, rhythm: 0 }),
+      9,
+      108,
+    ).events;
+    const shapes = invEvents.map((e) => {
+      const idxs = e.notes.map((n) => diatonicIndex(n.pitch)).sort((a, b) => a - b);
+      return `${idxs[1] - idxs[0]}-${idxs[2] - idxs[1]}`;
+    });
+    expect(shapes.some((s) => s === '2-2')).toBe(true);
+    expect(shapes.some((s) => s === '3-2' || s === '2-3')).toBe(true);
+
+    // 8. clusters stacks adjacent scale degrees (diff === 1 for every adjacent pair)
+    const clusterEvents = generate(
+      baseCfg({ chordVoicing: 'clusters', chordChance: 1, maxChordSize: 3, rhythm: 0 }),
+      8,
+      109,
+    ).events;
+    for (const e of clusterEvents) {
+      const idxs = e.notes.map((n) => diatonicIndex(n.pitch)).sort((a, b) => a - b);
+      expect(idxs.length).toBeGreaterThanOrEqual(2);
+      for (let i = 1; i < idxs.length; i++) {
+        expect(idxs[i] - idxs[i - 1]).toBe(1);
+      }
+    }
+
+    // 9. syncopated emits 4-beat syncopated bars cleanly
+    const syncBars = generate(baseCfg({ rhythm: 2, rhythmStyle: 'syncopated' }), 20, 110).events;
+    let offBeatBars = 0;
+    for (let b = 0; b < 20; b++) {
+      const inBar = syncBars.filter((e) => e.beat >= b * 4 && e.beat < (b + 1) * 4);
+      expect(inBar.reduce((s, e) => s + e.duration, 0)).toBe(4);
+      if (inBar.some((e) => e.beat - b * 4 === 0.5 && e.duration === 1)) offBeatBars++;
+    }
+    expect(offBeatBars).toBeGreaterThan(5);
+  });
 });

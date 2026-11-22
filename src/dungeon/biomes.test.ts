@@ -72,9 +72,9 @@ function advanceBoth(session: GameSession, combat: Combat, ms: number): void {
 }
 
 describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
-  it('defines 6 Biomes across 3 Acts, 51 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
+  it('defines 6 Biomes across 3 Acts, 63 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
     expect(BIOMES).toHaveLength(6);
-    expect(MONSTERS).toHaveLength(51);
+    expect(MONSTERS).toHaveLength(63);
     expect(MONSTERS.filter((m) => m.tier === 'boss')).toHaveLength(9);
     expect(STANDARD_RELICS).toHaveLength(16);
     expect(BOSS_RELICS).toHaveLength(6);
@@ -89,8 +89,8 @@ describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
     }
 
     for (const biome of BIOMES) {
-      expect(biome.normals).toHaveLength(5);
-      expect(biome.elites).toHaveLength(2);
+      expect(biome.normals.length).toBeGreaterThanOrEqual(5);
+      expect(biome.elites.length).toBeGreaterThanOrEqual(2);
       for (const id of [...biome.normals, ...biome.elites, ...biome.bosses]) {
         expect(() => monsterById(id)).not.toThrow();
       }

@@ -1,11 +1,23 @@
 import { d, keyByName, keysUpTo } from './theory';
 
 export type ClefMode = 'treble' | 'bass' | 'grand';
-export type RhythmStyle = 'balanced' | 'heavy' | 'march' | 'flowing' | 'dotted';
+export type RhythmStyle = 'balanced' | 'heavy' | 'march' | 'flowing' | 'dotted' | 'syncopated';
 export type HandBias = 'balanced' | 'treble' | 'bass';
-export type MelodicStyle = 'free' | 'ostinato' | 'pendulum' | 'arpeggio' | 'lament' | 'trill' | 'stomp';
+export type MelodicStyle =
+  | 'free'
+  | 'ostinato'
+  | 'pendulum'
+  | 'arpeggio'
+  | 'lament'
+  | 'trill'
+  | 'stomp'
+  | 'scaleRun'
+  | 'echo'
+  | 'tritone'
+  | 'atonal';
 export type AccidentalBias = 'either' | 'flat' | 'sharp';
-export type ChordVoicing = 'balanced' | 'fifths' | 'triads';
+export type ChordVoicing = 'balanced' | 'fifths' | 'triads' | 'inversions' | 'clusters';
+export type ScaleFilter = 'diatonic' | 'pentatonic' | 'blues' | 'harmonicMinor';
 
 /**
  * Rhythm complexity:
@@ -45,8 +57,10 @@ export interface DifficultySettings {
   melodicStyle?: MelodicStyle;
   /** Optional chromatic alteration preference ('flat', 'sharp', or 'either'). */
   accidentalBias?: AccidentalBias;
-  /** Optional chord voicing preference ('balanced', 'fifths', or 'triads'). */
+  /** Optional chord voicing preference ('balanced', 'fifths', 'triads', 'inversions', or 'clusters'). */
   chordVoicing?: ChordVoicing;
+  /** Optional scale/mode restriction for specialized encounters. */
+  scaleFilter?: ScaleFilter;
 }
 
 export interface DifficultyPreset {

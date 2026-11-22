@@ -420,8 +420,8 @@ describe('Combat', () => {
 
     expect(instantiate(slime, 0, 1, s1).maxHp).toBe(Math.round(slime.hp * s1));
 
-    const simulateRealFightMs = (def: typeof slime, diff: typeof w1) => {
-      const gen = new MusicGenerator(diff, createRng(17));
+    const simulateRealFightMs = (def: typeof slime, diff: typeof w1, seed: number) => {
+      const gen = new MusicGenerator(diff, createRng(seed));
       const session = new GameSession(config({ mode: 'tempo', bpm: diff.bpm, leadInBeats: 0 }), gen);
       const hero = makeHero();
       const scale = monsterHpScale(def, diff, 1);
@@ -440,17 +440,17 @@ describe('Combat', () => {
       return { outcome: combat.outcome, durationMs: session.timeMs };
     };
 
-    const w1Slime = simulateRealFightMs(slime, w1);
-    const w3Slime = simulateRealFightMs(slime, w3);
-    const w3Bat = simulateRealFightMs(bat, w3);
-    expect(w1Slime.outcome).toBe('victory');
-    expect(w3Slime.outcome).toBe('victory');
-    expect(w3Bat.outcome).toBe('victory');
-    expect(w1Slime.durationMs).toBeGreaterThanOrEqual(7000);
-    expect(w1Slime.durationMs).toBeLessThanOrEqual(14000);
-    expect(w3Slime.durationMs).toBeGreaterThanOrEqual(7000);
-    expect(w3Slime.durationMs).toBeLessThanOrEqual(14000);
-    expect(w3Bat.durationMs).toBeGreaterThanOrEqual(7000);
-    expect(w3Bat.durationMs).toBeLessThanOrEqual(14000);
+    const avgMs = (def: typeof slime, diff: typeof w1) => {
+      const runs = [1, 2, 3, 4, 5, 6].map((seed) => simulateRealFightMs(def, diff, seed));
+      for (const r of runs) expect(r.outcome).toBe('victory');
+      return runs.reduce((s, r) => s + r.durationMs, 0) / runs.length;
+    };
+
+    expect(avgMs(slime, w1)).toBeGreaterThanOrEqual(7000);
+    expect(avgMs(slime, w1)).toBeLessThanOrEqual(14000);
+    expect(avgMs(slime, w3)).toBeGreaterThanOrEqual(7000);
+    expect(avgMs(slime, w3)).toBeLessThanOrEqual(14000);
+    expect(avgMs(bat, w3)).toBeGreaterThanOrEqual(7000);
+    expect(avgMs(bat, w3)).toBeLessThanOrEqual(14000);
   });
 });

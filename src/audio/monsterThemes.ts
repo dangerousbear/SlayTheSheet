@@ -285,6 +285,11 @@ const BASS_PATTERNS: Record<RhythmStyle, readonly (readonly (number | null)[])[]
     [0, null, 2, null, 4, null, 2, null],
     [0, null, null, 4, 0, null, 4, null],
   ],
+  syncopated: [
+    [0, null, null, 4, null, 0, null, 2],
+    [0, null, 4, null, null, 2, null, 4],
+    [0, 0, null, 2, null, 4, null, 0],
+  ],
 };
 
 const ARP_PATTERNS: Record<MelodicStyle, readonly (readonly (number | null)[])[]> = {
@@ -322,6 +327,26 @@ const ARP_PATTERNS: Record<MelodicStyle, readonly (readonly (number | null)[])[]
     [0, 2, 4, null, 5, 4, 2, null],
     [0, 4, 5, 4, 2, 1, 0, 2],
     [2, 4, 7, null, 4, 3, 2, 0],
+  ],
+  scaleRun: [
+    [0, 1, 2, 3, 4, 5, 4, 2],
+    [7, 6, 5, 4, 3, 2, 1, 0],
+    [0, 1, 2, 4, 5, 6, 7, 4],
+  ],
+  echo: [
+    [0, 2, 4, 2, 0, 4, 2, 0],
+    [4, 2, 0, 2, 4, 5, 4, 2],
+    [0, null, 4, 2, 0, 2, 4, null],
+  ],
+  tritone: [
+    [0, 3, 0, 6, 3, 0, 3, 6],
+    [0, null, 3, 6, 3, null, 6, 3],
+    [3, 0, 6, 3, 0, 3, 6, 4],
+  ],
+  atonal: [
+    [0, 6, 1, 5, 2, 7, 3, 4],
+    [0, 3, 6, 1, 4, 7, 2, 5],
+    [1, 5, 0, 6, 3, 7, 2, 4],
   ],
 };
 
@@ -369,6 +394,10 @@ function buildSignatureMelody(
     pendulum: [0, 4, 7, 2, 5],
     lament: [7, 5, 4, 3, 2, 1, 0],
     free: [0, 2, 3, 4, 5, 7],
+    scaleRun: [0, 1, 2, 3, 4, 5, 6, 7],
+    echo: [0, 2, 4, 5, 7],
+    tritone: [0, 3, 6, 4, 7],
+    atonal: [-2, 1, 3, 5, 6, 8],
   };
   const bag = pools[style];
 
