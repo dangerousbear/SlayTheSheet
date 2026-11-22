@@ -171,7 +171,7 @@ export function renderResults(app: App, spec: GameSpec, summary: SessionSummary,
 
   const count = canNext ? 3 : 2;
   const prompts = pickPromptNotes(spec.difficulty, count, createRng(randomSeed()), {
-    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    acceptAnyOctave: true,
     accidentalChance: Math.max(spec.difficulty.accidentalChance, 0.25),
   });
   const promptMap = new Map<string, NotePrompt>([
@@ -192,7 +192,7 @@ export function renderResults(app: App, spec: GameSpec, summary: SessionSummary,
   const fb = app.screen.querySelector<HTMLElement>('[data-midi-feedback]');
 
   const noteChoices = new NoteChoiceController(app.hub, choices, {
-    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    acceptAnyOctave: true,
     graceMs: 400,
     onPedal: () => (canNext ? goNext : retry)(),
     onWrong: (midi) => {

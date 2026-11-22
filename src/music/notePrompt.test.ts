@@ -115,10 +115,29 @@ describe('NoteChoiceController', () => {
     expect(onC).not.toHaveBeenCalled();
   });
 
-  it('matches across octaves when acceptAnyOctave is true', () => {
+  it('matches across octaves when acceptAnyOctave is true and defaults NoteChoiceController to any octave', () => {
     const prompt = pickPromptNotes(presetById('beginner').settings, 1, createRng(5))[0];
     expect(matchesPrompt(prompt, prompt.midi + 12, false)).toBe(false);
     expect(matchesPrompt(prompt, prompt.midi + 12, true)).toBe(true);
+
+    let time = 1000;
+    const hub = new InputHub();
+    const prompts = pickPromptNotes(presetById('beginner').settings, 2, createRng(8), { acceptAnyOctave: true });
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const ctrl = new NoteChoiceController(
+      hub,
+      [
+        { id: 'a', prompt: prompts[0], onSelect: onFirst },
+        { id: 'b', prompt: prompts[1], onSelect: onSecond },
+      ],
+      { graceMs: 0, cooldownMs: 0, now: () => time },
+    );
+    hub.noteOn(prompts[0].midi - 12, 0.8, 'midi');
+    hub.noteOn(prompts[1].midi + 24, 0.8, 'midi');
+    expect(onFirst).toHaveBeenCalledTimes(1);
+    expect(onSecond).toHaveBeenCalledTimes(1);
+    ctrl.destroy();
   });
 });
 

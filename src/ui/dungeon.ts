@@ -175,7 +175,7 @@ function mountNoteChoices(
   app.audio.startBgm({ key, bpm: 64, style: 'explore' });
 
   const prompts = pickPromptNotes(difficulty, entries.length, rng, {
-    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    acceptAnyOctave: true,
     weakness: (midi) => noteWeakness(app.profile.noteStats, midi),
     key,
     accidentalChance: Math.max(difficulty.accidentalChance, 0.25),
@@ -196,7 +196,7 @@ function mountNoteChoices(
   if (feedback && opts.defaultHint) feedback.textContent = opts.defaultHint;
 
   const controller = new NoteChoiceController(app.hub, choices, {
-    acceptAnyOctave: app.profile.settings.acceptAnyOctave,
+    acceptAnyOctave: true,
     graceMs: opts.graceMs ?? 350,
     onPedal: opts.onPedal,
     onMatch: () => {

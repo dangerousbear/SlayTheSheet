@@ -343,7 +343,7 @@ export class NoteChoiceController {
         const t = this.now();
         if (t - this.createdAt < this.graceMs) return;
         if (t - this.lastTriggerAt < this.cooldownMs) return;
-        const anyOctave = this.opts.acceptAnyOctave ?? false;
+        const anyOctave = this.opts.acceptAnyOctave ?? true;
         const match = this.choices.find(
           (c) => c.enabled !== false && matchesPrompt(c.prompt, e.midi, anyOctave),
         );

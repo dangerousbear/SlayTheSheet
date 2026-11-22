@@ -447,7 +447,7 @@ export class FightController {
 
   private mountPauseChoices(): void {
     const prompts = pickPromptNotes(this.spec.difficulty, 2, createRng(randomSeed()), {
-      acceptAnyOctave: this.app.profile.settings.acceptAnyOctave,
+      acceptAnyOctave: true,
       accidentalChance: Math.max(this.spec.difficulty.accidentalChance, 0.25),
     });
     const promptMap = new Map<string, NotePrompt>([
@@ -473,7 +473,7 @@ export class FightController {
         },
       ],
       {
-        acceptAnyOctave: this.app.profile.settings.acceptAnyOctave,
+        acceptAnyOctave: true,
         graceMs: 300,
         onPedal: () => this.togglePause(),
         onWrong: (midi) => {
