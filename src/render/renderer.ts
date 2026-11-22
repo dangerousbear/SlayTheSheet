@@ -1338,74 +1338,115 @@ export class GameRenderer {
     ctx.fillText(monsterHpLabel, c3 + colW, labelY, colW >= 155 ? colW * 0.54 : colW);
     drawMeter(c3, barY, colW, barH, monsterFrac, '#f43f5e', snap.monsterMaxHp > 0 ? snap.monsterShield / snap.monsterMaxHp : 0);
 
-    // Bottom focus pills near the hit line: Pace / Miss Penalty & Fury readiness
+    // Bottom focus bar near the hit line: visual Pace meter + optional Fury readiness pill
     const bFontSize = clamp(Math.round(L.s * 0.62), 10, 12);
     ctx.font = `700 ${bFontSize}px system-ui, sans-serif`;
-    const bH = 20;
+    const bH = 22;
     const bY = py + ph - bH - 6;
-    const pills: { text: string; bg: string; border: string; fg: string }[] = [];
+    const bPadX = 9;
+    const bGap = 8;
 
-    if (snap.missPenalty > 0) {
-      pills.push({
-        text: `⚠ Below Pace · Miss -${snap.missPenalty} HP`,
-        bg: snap.adaptation <= -0.5 ? 'rgba(127, 29, 29, 0.92)' : 'rgba(120, 53, 15, 0.92)',
-        border: 'rgba(251, 191, 36, 0.65)',
-        fg: '#fde68a',
-      });
-    } else if (snap.adaptation >= 0.25) {
-      pills.push({
-        text: `🔥 Pace +${Math.round(snap.adaptation * 100)}%`,
-        bg: 'rgba(6, 78, 59, 0.9)',
-        border: 'rgba(52, 211, 153, 0.55)',
-        fg: '#6ee7b7',
-      });
-    } else {
-      pills.push({
-        text: '✓ On Pace',
-        bg: 'rgba(17, 24, 39, 0.86)',
-        border: 'rgba(52, 211, 153, 0.45)',
-        fg: '#a7f3d0',
-      });
-    }
+    const paceLabel = snap.missPenalty > 0 ? '⚠ Pace' : snap.adaptation >= 0.25 ? '🔥 Pace' : '✓ Pace';
+    const penaltyText = snap.missPenalty > 0 ? `Miss -${snap.missPenalty} HP` : '';
+    const meterW = clamp(pw * 0.14, 72, 118);
+    const meterH = 7;
+    const paceLabelW = ctx.measureText(paceLabel).width;
+    const penaltyW = penaltyText ? ctx.measureText(penaltyText).width + 8 : 0;
+    const pacePillW = bPadX * 2 + paceLabelW + 8 + meterW + penaltyW;
 
+    let furyPill: { text: string; bg: string; border: string; fg: string } | null = null;
     if (this.session.flowActive) {
-      pills.push({
+      furyPill = {
         text: '⚡ FURY ×2',
         bg: 'rgba(217, 119, 6, 0.95)',
         border: '#fde68a',
         fg: '#fef3c7',
-      });
+      };
     } else if (this.session.flowReady) {
       const pulse = 0.65 + 0.35 * Math.sin(this.clock / 130);
-      pills.push({
+      furyPill = {
         text: '⚡ FURY READY · Pedal / Space',
         bg: `rgba(180, 83, 9, ${0.85 + 0.1 * pulse})`,
         border: `rgba(253, 224, 71, ${pulse})`,
         fg: '#fef08a',
-      });
+      };
     }
-
-    const bPadX = 9;
-    const bGap = 8;
-    const widths = pills.map((p) => ctx.measureText(p.text).width + bPadX * 2);
-    const totalW = widths.reduce((a, b) => a + b, 0) + bGap * (pills.length - 1);
+    const furyPillW = furyPill ? ctx.measureText(furyPill.text).width + bPadX * 2 : 0;
+    const totalW = pacePillW + (furyPill ? bGap + furyPillW : 0);
     let bx = clamp(L.hitX - 18, px + 10, Math.max(px + 10, px + pw - totalW - 10));
 
-    for (let i = 0; i < pills.length; i++) {
-      const pill = pills[i];
-      const bw = Math.min(widths[i], px + pw - 10 - bx);
-      if (bw <= 24) break;
-      ctx.fillStyle = pill.bg;
-      ctx.strokeStyle = pill.border;
+    // Draw Pace meter pill
+    const drawPaceW = Math.min(pacePillW, px + pw - 10 - bx);
+    if (drawPaceW > 40) {
+      const paceBg =
+        snap.missPenalty > 0
+          ? snap.adaptation <= -0.5
+            ? 'rgba(127, 29, 29, 0.92)'
+            : 'rgba(120, 53, 15, 0.92)'
+          : snap.adaptation >= 0.25
+            ? 'rgba(6, 78, 59, 0.9)'
+            : 'rgba(17, 24, 39, 0.88)';
+      const paceBorder =
+        snap.missPenalty > 0
+          ? 'rgba(251, 191, 36, 0.65)'
+          : snap.adaptation >= 0.25
+            ? 'rgba(52, 211, 153, 0.6)'
+            : 'rgba(52, 211, 153, 0.45)';
+      const paceFg = snap.missPenalty > 0 ? '#fde68a' : snap.adaptation >= 0.25 ? '#6ee7b7' : '#a7f3d0';
+
+      ctx.fillStyle = paceBg;
+      ctx.strokeStyle = paceBorder;
       ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.roundRect(bx, bY, bw, bH, bH / 2);
+      ctx.roundRect(bx, bY, drawPaceW, bH, bH / 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = pill.fg;
+
+      ctx.fillStyle = paceFg;
       ctx.textAlign = 'left';
-      ctx.fillText(pill.text, bx + bPadX, bY + bH / 2 + 0.5, bw - bPadX * 2);
-      bx += bw + bGap;
+      ctx.fillText(paceLabel, bx + bPadX, bY + bH / 2 + 0.5);
+
+      const mx = bx + bPadX + paceLabelW + 8;
+      const availableMeterW = Math.max(24, Math.min(meterW, bx + drawPaceW - bPadX - penaltyW - mx));
+      const my = bY + (bH - meterH) / 2;
+      const paceFrac = clamp((snap.adaptation + 1) / 2, 0, 1);
+      const paceFill =
+        snap.adaptation < -0.4
+          ? '#ef4444'
+          : snap.adaptation < 0
+            ? '#f59e0b'
+            : snap.adaptation < 0.35
+              ? '#34d399'
+              : '#fbbf24';
+      drawMeter(mx, my, availableMeterW, meterH, paceFrac, paceFill);
+
+      // Center threshold marker (adaptation = 0: intended monster difficulty)
+      const midX = mx + availableMeterW * 0.5;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(midX - 0.75, my - 2, 1.5, meterH + 4);
+
+      if (penaltyText && bx + drawPaceW - bPadX > mx + availableMeterW + 8) {
+        ctx.fillStyle = '#fecaca';
+        ctx.textAlign = 'right';
+        ctx.fillText(penaltyText, bx + drawPaceW - bPadX, bY + bH / 2 + 0.5);
+      }
+      bx += drawPaceW + bGap;
+    }
+
+    if (furyPill) {
+      const bw = Math.min(furyPillW, px + pw - 10 - bx);
+      if (bw > 24) {
+        ctx.fillStyle = furyPill.bg;
+        ctx.strokeStyle = furyPill.border;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(bx, bY, bw, bH, bH / 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = furyPill.fg;
+        ctx.textAlign = 'left';
+        ctx.fillText(furyPill.text, bx + bPadX, bY + bH / 2 + 0.5, bw - bPadX * 2);
+      }
     }
 
     ctx.restore();
