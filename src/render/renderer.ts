@@ -489,6 +489,8 @@ export class GameRenderer {
     this.drawStaffLines(this.layout.paper.x, this.layout.paper.x + this.layout.paper.w);
     this.drawHitLine();
     this.drawMonsterCastEdge();
+    const neededAhead = Math.ceil(this.rightEdgeBeat - this.session.beat + 2);
+    if (neededAhead > 8) this.session.ensureLookahead(neededAhead);
     this.drawMusic();
     if (this.fogAlpha > 0.005) this.drawFog();
     this.drawHeader();

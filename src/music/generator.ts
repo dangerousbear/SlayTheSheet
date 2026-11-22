@@ -33,6 +33,15 @@ export interface NoteEvent {
 
 export type PerformanceOutcome = 'perfect' | 'great' | 'good' | 'wrong' | 'miss';
 
+export type AdaptationProfile = 'standard' | 'fightRamp';
+
+export interface MusicGeneratorOptions {
+  /** Starting adaptation offset in [-1, 1]; negative starts easier than base settings. */
+  initialAdaptation?: number;
+  /** 'fightRamp' escalates difficulty on every hit and drops back on mistakes/misses. */
+  adaptationProfile?: AdaptationProfile;
+}
+
 export interface MusicSource {
   readonly key: KeySignature;
   readonly clefs: readonly Clef[];
@@ -82,6 +91,14 @@ const ADAPTATION_DELTAS: Record<PerformanceOutcome, number> = {
   miss: -0.24,
 };
 
+const FIGHT_RAMP_DELTAS: Record<PerformanceOutcome, number> = {
+  perfect: 0.12,
+  great: 0.09,
+  good: 0.05,
+  wrong: -0.14,
+  miss: -0.22,
+};
+
 /** Returns 0 (mastered) to 1 (needs practice) for a MIDI note; used to bias note choice. */
 export type WeaknessFn = (midi: number) => number;
 
@@ -90,7 +107,8 @@ export class MusicGenerator implements MusicSource {
   readonly clefs: readonly Clef[];
   private beat = 0;
   private nextId = 1;
-  private adaptation = 0;
+  private adaptation: number;
+  private readonly adaptationProfile: AdaptationProfile;
   private readonly last: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly lastMidi: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly prev: Record<Clef, number | null> = { treble: null, bass: null };
@@ -112,9 +130,12 @@ export class MusicGenerator implements MusicSource {
     private readonly settings: DifficultySettings,
     private readonly rng: Rng,
     private readonly weakness: WeaknessFn = () => 0,
+    options?: MusicGeneratorOptions,
   ) {
     this.key = keyByName(rng.pick(settings.keys.length ? settings.keys : ['C']));
     this.clefs = settings.clefMode === 'grand' ? ['treble', 'bass'] : [settings.clefMode];
+    this.adaptation = Math.max(-1, Math.min(1, options?.initialAdaptation ?? 0));
+    this.adaptationProfile = options?.adaptationProfile ?? 'standard';
   }
 
   get adaptationLevel(): number {
@@ -123,7 +144,8 @@ export class MusicGenerator implements MusicSource {
 
   /** Adjusts upcoming generated bars based on recent hits, mistakes, and misses. */
   recordPerformance(outcome: PerformanceOutcome): void {
-    this.adaptation = Math.max(-1, Math.min(1, this.adaptation + ADAPTATION_DELTAS[outcome]));
+    const deltas = this.adaptationProfile === 'fightRamp' ? FIGHT_RAMP_DELTAS : ADAPTATION_DELTAS;
+    this.adaptation = Math.max(-1, Math.min(1, this.adaptation + deltas[outcome]));
   }
 
   private scaledChance(base: number, minMult: number, downSlope: number, upSlope: number, cap: number): number {
@@ -137,24 +159,31 @@ export class MusicGenerator implements MusicSource {
   }
 
   private effectiveMaxLeap(): number {
-    const delta = this.adaptation < 0 ? -Math.round(-this.adaptation * 2) : Math.round(this.adaptation);
+    const delta =
+      this.adaptation < 0
+        ? -Math.round(-this.adaptation * 2)
+        : Math.round(this.adaptation * (this.adaptationProfile === 'fightRamp' ? 2 : 1));
     return Math.max(1, Math.min(9, this.settings.maxLeap + delta));
   }
 
   private effectiveChordChance(): number {
-    return this.scaledChance(this.settings.chordChance, 0.25, 0.7, 0.3, 0.75);
+    const ramp = this.adaptationProfile === 'fightRamp';
+    return this.scaledChance(this.settings.chordChance, 0.25, 0.7, ramp ? 0.55 : 0.3, ramp ? 0.85 : 0.75);
   }
 
   private effectiveHandsTogether(): number {
-    return this.scaledChance(this.settings.handsTogether, 0.2, 0.65, 0.25, 0.85);
+    const ramp = this.adaptationProfile === 'fightRamp';
+    return this.scaledChance(this.settings.handsTogether, 0.2, 0.65, ramp ? 0.5 : 0.25, ramp ? 0.9 : 0.85);
   }
 
   private effectiveAccidentalChance(): number {
-    return this.scaledChance(this.settings.accidentalChance, 0.2, 0.65, 0.25, 0.45);
+    const ramp = this.adaptationProfile === 'fightRamp';
+    return this.scaledChance(this.settings.accidentalChance, 0.2, 0.65, ramp ? 0.5 : 0.25, ramp ? 0.55 : 0.45);
   }
 
   private effectiveGraceChance(): number {
-    return this.scaledChance(this.settings.graceChance ?? 0, 0.15, 0.8, 0.25, 0.5);
+    const ramp = this.adaptationProfile === 'fightRamp';
+    return this.scaledChance(this.settings.graceChance ?? 0, 0.15, 0.8, ramp ? 0.5 : 0.25, ramp ? 0.6 : 0.5);
   }
 
   generateBars(count: number): NoteEvent[] {
@@ -199,11 +228,23 @@ export class MusicGenerator implements MusicSource {
       let w = p.weight * (p.level === level && level > 0 ? 1.6 : 1);
       if (adapt < 0) {
         const ease = -adapt;
-        if (p.level <= 1) w *= 1 + 1.8 * ease;
-        else w *= Math.max(0.2, 1 - 0.7 * ease);
+        if (p.level <= 1) {
+          w *= 1 + 1.8 * ease;
+          if (p.durations.some((d) => d >= 2)) w *= 1 + 0.6 * ease;
+        } else {
+          w *= Math.max(0.15, 1 - 0.75 * ease);
+        }
       } else if (adapt > 0) {
-        if (level > 0 && p.level === level) w *= 1 + 0.5 * adapt;
-        else if (p.level === 0) w *= Math.max(0.5, 1 - 0.35 * adapt);
+        if (level >= 2) {
+          if (p.level >= 2) {
+            w *= 1 + (this.adaptationProfile === 'fightRamp' ? 1.1 : 0.5) * adapt;
+          } else if (p.level === 0 || p.durations.some((d) => d >= 2)) {
+            w *= Math.max(0.35, 1 - 0.55 * adapt);
+          }
+        } else if (level === 1) {
+          if (p.level === 0) w *= 1 + 1.2 * adapt;
+          else if (p.durations.some((d) => d >= 2)) w *= Math.max(0.25, 1 - 0.65 * adapt);
+        }
       }
       if (style === 'heavy') {
         if (p.durations.some((d) => d >= 2)) w *= 2.4;

@@ -381,6 +381,80 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     expect(logged).toEqual(['wrong', 'perfect', 'miss']);
   });
 
+  it('supports fightRamp: starts easier and ramps up on every right note', () => {
+    const rich = settingsWith({
+      clefMode: 'grand',
+      rhythm: 2,
+      maxLeap: 5,
+      chordChance: 0.45,
+      maxChordSize: 3,
+      handsTogether: 0.45,
+      accidentalChance: 0.25,
+    });
+    const rampGen = new MusicGenerator(rich, createRng(77), () => 0, {
+      initialAdaptation: -0.55,
+      adaptationProfile: 'fightRamp',
+    });
+    expect(rampGen.adaptationLevel).toBeCloseTo(-0.55, 6);
+
+    // Every hit increases difficulty (-0.55 + 0.12*5 = +0.05; good +0.05 > 0)
+    rampGen.recordPerformance('good');
+    expect(rampGen.adaptationLevel).toBeCloseTo(-0.5, 6);
+    for (let i = 0; i < 4; i++) rampGen.recordPerformance('perfect');
+    rampGen.recordPerformance('great');
+    expect(rampGen.adaptationLevel).toBeGreaterThan(0);
+
+    // Pushing to max (+1) reaches cap within ~14 hits, and misses/wrongs pull back
+    for (let i = 0; i < 10; i++) rampGen.recordPerformance('perfect');
+    expect(rampGen.adaptationLevel).toBe(1);
+    rampGen.recordPerformance('wrong');
+    expect(rampGen.adaptationLevel).toBeCloseTo(0.86, 6);
+    rampGen.recordPerformance('miss');
+    expect(rampGen.adaptationLevel).toBeCloseTo(0.64, 6);
+
+    // Compare starting difficulty (-0.55) vs ramped-up difficulty
+    const measureRich = (events: NoteEvent[]) => {
+      const regular = events.filter((e) => !e.grace);
+      return {
+        eighths: regular.filter((e) => e.duration <= 0.5).length,
+        chords: regular.filter((e) => e.notes.length > 1).length,
+        bothHands: regular.filter((e) => new Set(e.notes.map((n) => n.clef)).size > 1).length,
+        accidentals: regular.flatMap((e) => e.notes).filter((n) => n.accidental !== null).length,
+      };
+    };
+    const startGen = new MusicGenerator(rich, createRng(123), () => 0, {
+      initialAdaptation: -0.55,
+      adaptationProfile: 'fightRamp',
+    });
+    const highGen = new MusicGenerator(rich, createRng(123), () => 0, {
+      initialAdaptation: -0.55,
+      adaptationProfile: 'fightRamp',
+    });
+    for (let i = 0; i < 14; i++) highGen.recordPerformance('perfect');
+    const startStats = measureRich(startGen.generateBars(60));
+    const highStats = measureRich(highGen.generateBars(60));
+    expect(startStats.eighths).toBeLessThan(highStats.eighths);
+    expect(startStats.chords).toBeLessThan(highStats.chords);
+    expect(startStats.bothHands).toBeLessThan(highStats.bothHands);
+    expect(startStats.accidentals).toBeLessThan(highStats.accidentals);
+
+    // On rhythm 1, ramping from -0.55 to +1 increases note density and trims sparse half/whole notes
+    const r1 = settingsWith({ rhythm: 1, chordChance: 0, handsTogether: 0 });
+    const r1Start = new MusicGenerator(r1, createRng(88), () => 0, {
+      initialAdaptation: -0.55,
+      adaptationProfile: 'fightRamp',
+    }).generateBars(60);
+    const r1HighGen = new MusicGenerator(r1, createRng(88), () => 0, {
+      initialAdaptation: -0.55,
+      adaptationProfile: 'fightRamp',
+    });
+    for (let i = 0; i < 14; i++) r1HighGen.recordPerformance('perfect');
+    const r1High = r1HighGen.generateBars(60);
+    expect(r1High.length).toBeGreaterThan(r1Start.length);
+    const longNotes = (list: NoteEvent[]) => list.filter((e) => e.duration >= 2).length;
+    expect(longNotes(r1High)).toBeLessThan(longNotes(r1Start));
+  });
+
   it('supports pentatonic, blues, harmonicMinor, scaleRun, echo, tritone, atonal, inversions, clusters, and syncopated styles', () => {
     const baseCfg = (extra: Partial<DifficultySettings>) =>
       settingsWith({
