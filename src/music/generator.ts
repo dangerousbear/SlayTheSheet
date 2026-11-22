@@ -45,6 +45,7 @@ export interface MusicGeneratorOptions {
 export interface MusicSource {
   readonly key: KeySignature;
   readonly clefs: readonly Clef[];
+  readonly adaptationLevel?: number;
   generateBars(count: number): NoteEvent[];
   recordPerformance?(outcome: PerformanceOutcome): void;
 }

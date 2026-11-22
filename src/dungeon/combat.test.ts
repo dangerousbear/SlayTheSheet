@@ -3,7 +3,15 @@ import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
 import { MusicGenerator, type MusicSource, type NoteEvent } from '../music/generator';
 import { createRng } from '../music/rng';
 import { keyByName, spellMidi } from '../music/theory';
-import { BattleReadyGate, Combat, type CombatEvent, heroDamage, heroShield, isHardEvent } from './combat';
+import {
+  BattleReadyGate,
+  Combat,
+  type CombatEvent,
+  heroDamage,
+  heroShield,
+  isHardEvent,
+  missPenaltyDamage,
+} from './combat';
 import { instantiate, monsterById } from './monsters';
 import { type HeroState, monsterHpScale } from './run';
 import { worldById } from './worlds';
@@ -452,5 +460,80 @@ describe('Combat', () => {
     expect(avgMs(slime, w3)).toBeLessThanOrEqual(14000);
     expect(avgMs(bat, w3)).toBeGreaterThanOrEqual(7000);
     expect(avgMs(bat, w3)).toBeLessThanOrEqual(14000);
+  });
+
+  it('inflicts scaled miss-penalty HP damage when playing below the monster intended difficulty', () => {
+    // At or above intended difficulty: 0 penalty
+    expect(missPenaltyDamage({ adaptationLevel: 0, monsterDamage: 18 })).toBe(0);
+    expect(missPenaltyDamage({ adaptationLevel: 0.6, monsterDamage: 18 })).toBe(0);
+
+    // Deeper negative adaptation and higher monster damage strictly increase penalty
+    const shallow = missPenaltyDamage({ adaptationLevel: -0.25, monsterDamage: 12 });
+    const mid = missPenaltyDamage({ adaptationLevel: -0.55, monsterDamage: 12 });
+    const deep = missPenaltyDamage({ adaptationLevel: -1, monsterDamage: 12 });
+    expect(shallow).toBeGreaterThan(0);
+    expect(mid).toBeGreaterThan(shallow);
+    expect(deep).toBeGreaterThan(mid);
+
+    const easyMonster = missPenaltyDamage({ adaptationLevel: -0.6, monsterDamage: 8 });
+    const hardMonster = missPenaltyDamage({ adaptationLevel: -0.6, monsterDamage: 18 });
+    expect(hardMonster).toBeGreaterThan(easyMonster);
+
+    // Live Combat with negative adaptationLevel deals direct HP damage on missed notes
+    const missSrc = (adapt: number): MusicSource => {
+      let nextBeat = 0;
+      let nextId = 1;
+      return {
+        key: keyByName('C'),
+        clefs: ['treble'],
+        adaptationLevel: adapt,
+        generateBars: () => {
+          const ev: NoteEvent = {
+            id: nextId++,
+            beat: nextBeat,
+            duration: 1,
+            notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }],
+          };
+          nextBeat += 4;
+          return [ev];
+        },
+      };
+    };
+
+    const monster = instantiate(monsterById('offkey-slime'), 0, 1); // dmg 8, 7000ms
+    const easySession = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), missSrc(-0.8));
+    const lowHero = makeHero({ hp: 100, maxHp: 100 });
+    const combatLow = new Combat(easySession, lowHero, monster, { damageMult: 1 });
+    const lowLog: CombatEvent[] = [];
+    combatLow.on((e) => lowLog.push(e));
+
+    // Advance past 1000ms + 190ms miss window (before monster 7000ms timer fires)
+    advanceBoth(easySession, combatLow, 1250);
+    const expectedPenalty = missPenaltyDamage({ adaptationLevel: -0.8, monsterDamage: monster.damage });
+    expect(lowHero.hp).toBe(100 - expectedPenalty);
+    expect(lowLog.some((e) => e.type === 'missPenalty' && e.damage === expectedPenalty && e.adaptation === -0.8)).toBe(true);
+    combatLow.destroy();
+
+    // Above intended difficulty: missed note enrages without immediate missPenalty HP drain
+    const highSession = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), missSrc(0.2));
+    const highHero = makeHero({ hp: 100, maxHp: 100 });
+    const combatHigh = new Combat(highSession, highHero, monster, { damageMult: 1 });
+    const highLog: CombatEvent[] = [];
+    combatHigh.on((e) => highLog.push(e));
+
+    advanceBoth(highSession, combatHigh, 1250);
+    expect(highHero.hp).toBe(100);
+    expect(highLog.some((e) => e.type === 'missPenalty')).toBe(false);
+    combatHigh.destroy();
+
+    // Lethal missPenalty ends Combat in defeat cleanly (or triggers Phoenix Feather)
+    const lethalSession = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), missSrc(-0.8));
+    const brittleHero = makeHero({ hp: 2, maxHp: 100 });
+    const combatLethal = new Combat(lethalSession, brittleHero, monster, { damageMult: 1 });
+    advanceBoth(lethalSession, combatLethal, 1250);
+    expect(brittleHero.hp).toBe(0);
+    expect(combatLethal.outcome).toBe('defeat');
+    expect(lethalSession.finished).toBe(true);
+    combatLethal.destroy();
   });
 });

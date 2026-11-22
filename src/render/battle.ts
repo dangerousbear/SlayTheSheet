@@ -461,6 +461,14 @@ export class BattleRenderer {
         this.texts.push(this.float(`ENRAGE ×${event.stacks}`, mx, my - 36, '#fb923c', 15));
         break;
       }
+      case 'missPenalty': {
+        this.heroHurt = 1;
+        this.shake = Math.max(this.shake, 5);
+        this.vignette = Math.max(this.vignette, 0.55);
+        this.burst(hx, hy, '#f87171', 12);
+        this.texts.push(this.float(`-${event.damage} HP`, hx, hy - 14, '#f87171', 18));
+        break;
+      }
       case 'heal': {
         this.showHeal(event.amount);
         break;

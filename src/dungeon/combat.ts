@@ -117,6 +117,25 @@ export function heroShield(input: ShieldInput): number {
   return Math.max(1, Math.floor(raw));
 }
 
+export interface MissPenaltyInput {
+  adaptationLevel: number;
+  monsterDamage: number;
+  armorPlate?: boolean;
+}
+
+/**
+ * Extra direct HP damage taken on a missed note when playing below the monster's
+ * intended difficulty (`adaptationLevel < 0`). Returns 0 at or above intended level.
+ */
+export function missPenaltyDamage(input: MissPenaltyInput): number {
+  if (input.adaptationLevel >= 0) return 0;
+  const deficit = Math.min(1, Math.max(0, -input.adaptationLevel));
+  const scale = 0.15 + 0.95 * Math.pow(deficit, 1.2);
+  let dmg = Math.round(input.monsterDamage * scale);
+  if (input.armorPlate) dmg -= 2;
+  return Math.max(1, dmg);
+}
+
 export function isHardEvent(event: NoteEvent): boolean {
   if (event.grace) return true;
   return event.notes.some(
@@ -134,6 +153,7 @@ export type CombatEvent =
   | { type: 'monsterCharge'; intentName: string }
   | { type: 'shieldBreak' }
   | { type: 'enrage'; stacks: number }
+  | { type: 'missPenalty'; damage: number; adaptation: number }
   | { type: 'heal'; amount: number }
   | { type: 'shield'; amount: number }
   | { type: 'monsterHeal'; amount: number }
@@ -270,7 +290,21 @@ export class Combat {
         }
         case 'miss': {
           if (event.state.event.grace) break;
+          const sparedByCalmMind = this.hero.relics.includes('calmMind') && this.wrongCount === 0;
           this.applyMistakeEnrage();
+          if (!sparedByCalmMind) {
+            const adaptation = this.session.source.adaptationLevel ?? 0;
+            const penalty = missPenaltyDamage({
+              adaptationLevel: adaptation,
+              monsterDamage: this.monster.damage,
+              armorPlate: this.hero.relics.includes('armorPlate'),
+            });
+            if (penalty > 0) {
+              this.hero.hp -= penalty;
+              this.emit({ type: 'missPenalty', damage: penalty, adaptation });
+              this.checkHeroDefeat();
+            }
+          }
           break;
         }
         case 'flowStart': {
@@ -433,17 +467,19 @@ export class Combat {
       this.intentIndex++;
       this.attackTimerMs = this.currentIntervalMs;
       this.windupSignaled = false;
+      this.checkHeroDefeat();
+    }
+  }
 
-      if (this.hero.hp <= 0) {
-        if (this.hero.relics.includes('phoenixFeather') && !this.hero.phoenixUsed) {
-          this.hero.hp = Math.max(1, Math.round(0.3 * this.hero.maxHp));
-          this.hero.phoenixUsed = true;
-          this.emit({ type: 'revive' });
-        } else {
-          this.hero.hp = 0;
-          this.finish('defeat');
-        }
-      }
+  private checkHeroDefeat(): void {
+    if (this.hero.hp > 0 || this.outcome) return;
+    if (this.hero.relics.includes('phoenixFeather') && !this.hero.phoenixUsed) {
+      this.hero.hp = Math.max(1, Math.round(0.3 * this.hero.maxHp));
+      this.hero.phoenixUsed = true;
+      this.emit({ type: 'revive' });
+    } else {
+      this.hero.hp = 0;
+      this.finish('defeat');
     }
   }
 
