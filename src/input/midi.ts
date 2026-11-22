@@ -14,6 +14,7 @@ export interface BleConnectResult {
 
 interface BleGattCharacteristic extends EventTarget {
   value: DataView | null;
+  readValue?(): Promise<DataView>;
   startNotifications(): Promise<BleGattCharacteristic>;
 }
 
@@ -211,9 +212,25 @@ export class MidiManager {
       const prev = this.bleDevices.get(device.id);
       if (prev) prev.disconnect();
 
-      const server = await device.gatt.connect();
+      const connectGattWithRetry = async () => {
+        try {
+          return await device.gatt!.connect();
+        } catch (firstErr) {
+          const msg = (firstErr as { message?: string })?.message ?? '';
+          if (!/gatt|network/i.test(msg)) throw firstErr;
+          await new Promise((r) => setTimeout(r, 250));
+          return await device.gatt!.connect();
+        }
+      };
+
+      const server = await connectGattWithRetry();
       const service = await server.getPrimaryService(BLE_MIDI_SERVICE_UUID);
       const characteristic = await service.getCharacteristic(BLE_MIDI_CHAR_UUID);
+
+      // On Windows, a read attempt can trigger OS BLE bonding before subscribing to notifications.
+      if (characteristic.readValue) {
+        await characteristic.readValue().catch(() => {});
+      }
 
       const onNotify = (event: Event) => {
         const view = (event.target as BleGattCharacteristic | null)?.value ?? characteristic.value;
@@ -233,7 +250,22 @@ export class MidiManager {
 
       characteristic.addEventListener('characteristicvaluechanged', onNotify);
       device.addEventListener('gattserverdisconnected', onDisconnected);
-      await characteristic.startNotifications();
+      try {
+        await characteristic.startNotifications();
+      } catch (notifyErr) {
+        const msg = (notifyErr as { message?: string })?.message ?? '';
+        if (!/gatt|network/i.test(msg)) {
+          onDisconnected();
+          throw notifyErr;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          await characteristic.startNotifications();
+        } catch (retryErr) {
+          onDisconnected();
+          throw retryErr;
+        }
+      }
 
       const label = device.name?.trim() || 'Bluetooth MIDI piano';
       this.bleDevices.set(device.id, {
@@ -251,7 +283,14 @@ export class MidiManager {
       if (e?.name === 'NotFoundError' || e?.name === 'AbortError') {
         return { ok: false, cancelled: true };
       }
-      return { ok: false, error: e?.message || 'Could not connect via Bluetooth MIDI.' };
+      const rawMsg = e?.message || 'Could not connect via Bluetooth MIDI.';
+      if (/gatt/i.test(rawMsg)) {
+        return {
+          ok: false,
+          error: `${rawMsg} — On Windows, pair "LX706 MIDI" in Settings → Bluetooth & devices first (and disconnect any phone/tablet from the piano).`,
+        };
+      }
+      return { ok: false, error: rawMsg };
     }
   }
 
