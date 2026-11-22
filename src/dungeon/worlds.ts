@@ -44,8 +44,8 @@ export interface WorldDef {
   readonly crystalMult: number;
 }
 
-/** Worlds 1–3 are open from the start so experienced readers aren't trapped in C-major five-finger drills. */
-export const INITIAL_UNLOCKED_WORLDS: readonly WorldId[] = ['w1', 'w2', 'w3'];
+/** All Worlds W1–W8 are open during development so any tier can be tested freely. */
+export const INITIAL_UNLOCKED_WORLDS: readonly WorldId[] = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8'];
 
 export const WORLDS: readonly WorldDef[] = [
   {

@@ -6,7 +6,7 @@ import { createRng } from '../music/rng';
 import { createDungeonProfile } from './meta';
 import { monsterById } from './monsters';
 import { createRun, endRun, fightDifficulty, monsterFightDifficulty, runWorld } from './run';
-import { INITIAL_UNLOCKED_WORLDS, WORLDS, cloneWorldBase, recommendedWorldId, worldById } from './worlds';
+import { WORLDS, cloneWorldBase, recommendedWorldId, worldById } from './worlds';
 
 describe('World Reading Curriculum Layer', () => {
   it('orders Worlds W1–W8 monotonically and keeps each run within a narrow reading band', () => {
@@ -46,12 +46,12 @@ describe('World Reading Curriculum Layer', () => {
     }
   });
 
-  it('starts with Worlds 1–3 unlocked, unlocks subsequent Worlds successively on victory, and scales crystal rewards', () => {
+  it('opens all Worlds W1–W8 in development, unlocks locked subsequent Worlds on victory, and scales crystal rewards', () => {
     const meta = createDungeonProfile();
     expect(meta.selectedWorldId).toBe('w1');
-    expect(meta.unlockedWorlds).toEqual([...INITIAL_UNLOCKED_WORLDS]);
+    expect(meta.unlockedWorlds).toEqual(['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8']);
 
-    // Clearing W1 does not re-unlock W2 (already unlocked)
+    // Clearing W1 tracks clears and leaves already-unlocked worlds unchanged
     const w1Run = createRun(10, 'w1', cloneWorldBase(worldById('w1')), meta);
     w1Run.kills = { normal: 4, elite: 1, boss: 1 };
     const s1 = endRun(meta, w1Run, 'victory');
@@ -59,7 +59,8 @@ describe('World Reading Curriculum Layer', () => {
     expect(s1.unlockedWorldId).toBeUndefined();
     expect(meta.clearedWorlds.w1).toBe(1);
 
-    // Clearing W3 unlocks W4 and scales crystal yield by W3 crystalMult (1.3×)
+    // Clearing W3 unlocks W4 when W4 is not yet unlocked and scales crystal yield by W3 crystalMult (1.3×)
+    meta.unlockedWorlds = ['w1', 'w2', 'w3'];
     const w3Run = createRun(11, 'w3', cloneWorldBase(worldById('w3')), meta);
     w3Run.floor = 2;
     w3Run.kills = { normal: 6, elite: 2, boss: 3 };
@@ -137,7 +138,7 @@ describe('World Reading Curriculum Layer', () => {
     store.set('sightreader.profile.v1', JSON.stringify({ dungeon: { presetId: 'hard' } }));
     const loaded = loadProfile(storage);
     expect(loaded.dungeon.selectedWorldId).toBe('w7');
-    expect(loaded.dungeon.unlockedWorlds).toEqual(['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7']);
+    expect(loaded.dungeon.unlockedWorlds).toEqual(['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8']);
 
     expect(recommendedWorldId(['w1', 'w2', 'w3'], {}, {})).toBe('w1');
     expect(recommendedWorldId(['w1', 'w2', 'w3'], { w1: 1 }, {})).toBe('w2');

@@ -24,6 +24,7 @@ import {
 import { BOSS_RELICS, type RelicId, STANDARD_RELICS, relicById } from './relics';
 import { type ResonanceInfo, ZERO_RESONANCE } from './resonance';
 import {
+  INITIAL_UNLOCKED_WORLDS,
   type WorldDef,
   type WorldId,
   isWorldId,
@@ -916,7 +917,7 @@ export function endRun(
     meta.clearedWorlds ??= {};
     meta.clearedWorlds[world.id] = (meta.clearedWorlds[world.id] ?? 0) + 1;
     const nextId = nextWorldId(world.id);
-    meta.unlockedWorlds ??= ['w1', 'w2', 'w3'];
+    meta.unlockedWorlds ??= [...INITIAL_UNLOCKED_WORLDS];
     if (nextId && !meta.unlockedWorlds.includes(nextId)) {
       meta.unlockedWorlds.push(nextId);
       unlockedWorldId = nextId;

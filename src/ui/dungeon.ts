@@ -62,6 +62,7 @@ import {
   visitTreasure,
 } from '../dungeon/run';
 import {
+  INITIAL_UNLOCKED_WORLDS,
   WORLDS,
   type WorldDef,
   type WorldId,
@@ -604,7 +605,7 @@ function renderCamp(app: App): void {
     app.save();
   }
 
-  const unlockedSet = new Set<WorldId>(meta.unlockedWorlds?.length ? meta.unlockedWorlds : ['w1', 'w2', 'w3']);
+  const unlockedSet = new Set<WorldId>(meta.unlockedWorlds?.length ? meta.unlockedWorlds : INITIAL_UNLOCKED_WORLDS);
   let selectedId: WorldId = meta.selectedWorldId && isWorldId(meta.selectedWorldId)
     ? meta.selectedWorldId
     : worldIdForLegacyPreset(meta.presetId);
