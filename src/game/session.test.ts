@@ -185,6 +185,71 @@ describe('GameSession — tempo mode', () => {
     session.noteOn(66);
     expect(session.events[1].status).toBe('hit');
   });
+
+  it('gives fractional reward in tempo mode for missed accidentals and wrong octaves without breaking combo', () => {
+    const perfCalls: string[] = [];
+    const gKey = keyByName('G');
+    let delivered = false;
+    const src: MusicSource = {
+      key: gKey,
+      clefs: ['treble'],
+      generateBars: () => {
+        if (delivered) return [];
+        delivered = true;
+        return [
+          { id: 1, beat: 0, duration: 1, notes: [{ pitch: { step: 2, octave: 4, alter: 0 }, midi: 64, clef: 'treble', accidental: null }] }, // E4
+          { id: 2, beat: 1, duration: 1, notes: [{ pitch: { step: 3, octave: 4, alter: 1 }, midi: 66, clef: 'treble', accidental: null }] }, // F#4
+          { id: 3, beat: 2, duration: 1, notes: [{ pitch: { step: 3, octave: 4, alter: 0 }, midi: 65, clef: 'treble', accidental: 0 }] }, // F♮4
+          { id: 4, beat: 3, duration: 1, notes: [{ pitch: { step: 0, octave: 4, alter: 0 }, midi: 60, clef: 'treble', accidental: null }] }, // C4
+          { id: 5, beat: 4, duration: 1, notes: [{ pitch: { step: 4, octave: 4, alter: 0 }, midi: 67, clef: 'treble', accidental: null }] }, // G4
+        ];
+      },
+      recordPerformance: (o) => perfCalls.push(o),
+    };
+    const session = new GameSession(tempo({ bars: 2, leadInBeats: 0 }), src);
+    const log = record(session);
+
+    // Beat 0: exact E4 builds combo to 1
+    session.noteOn(64);
+    expect(session.combo).toBe(1);
+    const scoreAfterExact = session.score;
+
+    // Beat 1: F4 (65) instead of F#4 (66) -> accidental small error (50% of good = 20, combo stays 1)
+    advance(session, 1000);
+    session.noteOn(65);
+    expect(session.events[1].status).toBe('hit');
+    expect(session.events[1].judgment).toBe('good');
+    expect(session.events[1].smallError).toBe('accidental');
+    expect(session.events[1].hadMistake).toBe(true);
+    expect(session.score - scoreAfterExact).toBe(20);
+    expect(session.combo).toBe(1);
+    expect(session.stats.wrong).toBe(0);
+
+    // Beat 2: F#4 (66) instead of printed F♮4 (65) in G major -> accidental small error
+    advance(session, 1000);
+    session.noteOn(66);
+    expect(session.events[2].status).toBe('hit');
+    expect(session.events[2].smallError).toBe('accidental');
+    expect(session.stats.wrong).toBe(0);
+
+    // Beat 3: C5 (72) instead of C4 (60) -> wrong octave small error
+    advance(session, 1000);
+    session.noteOn(72);
+    expect(session.events[3].status).toBe('hit');
+    expect(session.events[3].smallError).toBe('octave');
+    expect(session.combo).toBe(1);
+    expect(session.stats.wrong).toBe(0);
+    // recordPerformance only received 'perfect' from beat 0, not the 3 small errors
+    expect(perfCalls).toEqual(['perfect']);
+
+    // Beat 4: unrelated wrong note A4 (69) on G4 (67) still counts as full mistake
+    advance(session, 1000);
+    session.noteOn(69);
+    expect(session.stats.wrong).toBe(1);
+    expect(session.combo).toBe(0);
+    expect(session.events[4].status).toBe('pending');
+    expect(log.filter((e) => e.type === 'hit' && e.smallError)).toHaveLength(3);
+  });
 });
 
 describe('GameSession — Flow', () => {

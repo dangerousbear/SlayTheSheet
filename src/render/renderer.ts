@@ -369,15 +369,20 @@ export class GameRenderer {
     switch (event.type) {
       case 'hit': {
         const x = this.xOf(event.state.event.beat);
-        const color = JUDGMENT_COLOR[event.judgment];
+        const color = event.smallError ? '#d97706' : JUDGMENT_COLOR[event.judgment];
+        const particleCount = event.smallError ? 6 : event.judgment === 'perfect' ? 16 : 10;
         for (const note of event.state.event.notes) {
           const y = this.yOf(note.clef, this.positionOf(note));
-          this.burst(x, y, color, event.judgment === 'perfect' ? 16 : 10);
+          this.burst(x, y, color, particleCount);
           this.rings.push({ x, y, r: s * 0.6, vr: s * 9, life: 380, maxLife: 380, color });
           this.keyFlash.set(note.midi, { color, time: this.clock });
         }
-        let label = JUDGMENT_TEXT[event.judgment];
-        if (this.session.config.mode === 'tempo' && event.judgment !== 'perfect' && event.state.offsets.length > 0) {
+        let label = event.smallError
+          ? event.smallError === 'accidental'
+            ? 'ACCIDENTAL'
+            : 'OCTAVE'
+          : JUDGMENT_TEXT[event.judgment];
+        if (!event.smallError && this.session.config.mode === 'tempo' && event.judgment !== 'perfect' && event.state.offsets.length > 0) {
           const mean = event.state.offsets.reduce((sum, o) => sum + o, 0) / event.state.offsets.length;
           if (Math.abs(mean) > this.session.windows.perfect) {
             label += mean < 0 ? ' · EARLY' : ' · LATE';

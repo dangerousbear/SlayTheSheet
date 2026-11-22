@@ -1,4 +1,4 @@
-import { FLOW_MAX, type GameSession, type HitJudgment } from '../game/session';
+import { FLOW_MAX, type GameSession, type HitJudgment, SMALL_ERROR_REWARD_FACTOR } from '../game/session';
 import type { NoteEvent } from '../music/generator';
 import { matchesPrompt, type NotePrompt } from '../music/notePrompt';
 import { diatonicIndex, ledgerLines, staffPosition } from '../music/theory';
@@ -207,12 +207,13 @@ export class Combat {
       if (this.outcome) return;
       switch (event.type) {
         case 'hit': {
+          const isSmallError = Boolean(event.smallError);
           const biomeDamageMult = this.biomeId === 'volcano' ? 1.15 : 1;
           const biomeCritBonus = this.biomeId === 'catacombs' ? 0.1 : this.biomeId === 'clockwork' ? 0.15 : 0;
-          const { damage, crit } = heroDamage({
+          const rawHit = heroDamage({
             judgment: event.judgment,
             noteCount: event.state.event.notes.length,
-            hard: isHardEvent(event.state.event),
+            hard: isSmallError ? false : isHardEvent(event.state.event),
             multiplier: this.session.multiplier,
             flow: this.session.flowActive,
             damageMult: this.opts.damageMult * biomeDamageMult,
@@ -221,55 +222,64 @@ export class Combat {
             critBonus: (this.opts.critBonus ?? 0) + biomeCritBonus,
             hpFraction: this.hero.hp / this.hero.maxHp,
           });
+          const damage = isSmallError
+            ? Math.max(1, Math.round(rawHit.damage * SMALL_ERROR_REWARD_FACTOR))
+            : rawHit.damage;
+          const crit = isSmallError ? false : rawHit.crit;
           const shieldDamage = this.applyHeroDamage(damage, crit);
-          const shieldGained = heroShield({
+          const rawShield = heroShield({
             judgment: event.judgment,
             durationBeats: event.state.event.duration,
             incomingDamage: this.baseIntentDamage,
             intervalMs: this.currentIntervalMs,
             bpm: this.session.bpm,
           });
+          const shieldGained = isSmallError
+            ? Math.max(1, Math.round(rawShield * SMALL_ERROR_REWARD_FACTOR))
+            : rawShield;
           if (shieldGained > 0) {
             this.hero.shield = (this.hero.shield ?? 0) + shieldGained;
           }
 
-          const effectiveFlowMult = (this.opts.flowGainMult ?? 1) + (this.biomeId === 'clockwork' ? 0.25 : 0);
-          if (effectiveFlowMult > 1 && event.judgment === 'perfect' && !this.session.flowActive) {
-            const extraFlow = Math.round(7 * (effectiveFlowMult - 1));
-            this.session.flow = Math.min(FLOW_MAX, this.session.flow + extraFlow);
-          }
+          if (!isSmallError) {
+            const effectiveFlowMult = (this.opts.flowGainMult ?? 1) + (this.biomeId === 'clockwork' ? 0.25 : 0);
+            if (effectiveFlowMult > 1 && event.judgment === 'perfect' && !this.session.flowActive) {
+              const extraFlow = Math.round(7 * (effectiveFlowMult - 1));
+              this.session.flow = Math.min(FLOW_MAX, this.session.flow + extraFlow);
+            }
 
-          if (crit && this.hero.relics.includes('goldenClef')) {
-            this.hero.gold += 2;
-            if (!this.session.flowActive) this.session.flow = Math.min(FLOW_MAX, this.session.flow + 4);
-          }
+            if (crit && this.hero.relics.includes('goldenClef')) {
+              this.hero.gold += 2;
+              if (!this.session.flowActive) this.session.flow = Math.min(FLOW_MAX, this.session.flow + 4);
+            }
 
-          if (crit && this.biomeId === 'astral') {
-            this.hero.shield = (this.hero.shield ?? 0) + 3;
-            this.emit({ type: 'shield', amount: 3 });
-          }
+            if (crit && this.biomeId === 'astral') {
+              this.hero.shield = (this.hero.shield ?? 0) + 3;
+              this.emit({ type: 'shield', amount: 3 });
+            }
 
-          if (this.hero.relics.includes('metronomeShield') && this.session.combo > 0 && this.session.combo % 10 === 0) {
-            this.hero.shield = (this.hero.shield ?? 0) + 5;
-            this.emit({ type: 'shield', amount: 5 });
-          }
+            if (this.hero.relics.includes('metronomeShield') && this.session.combo > 0 && this.session.combo % 10 === 0) {
+              this.hero.shield = (this.hero.shield ?? 0) + 5;
+              this.emit({ type: 'shield', amount: 5 });
+            }
 
-          let healAmount = 0;
-          if (event.judgment === 'perfect' && this.hero.relics.includes('healingHymn')) healAmount += 1;
-          if (crit && this.hero.relics.includes('vampFang')) healAmount += 2;
-          if (this.biomeId === 'fungal' && this.session.combo > 0 && this.session.combo % 8 === 0) {
-            healAmount += 3;
-          }
-          if (this.hero.relics.includes('prismLens') && this.session.combo > 0 && this.session.combo % 5 === 0) {
-            healAmount += 4;
-            this.hero.shield = (this.hero.shield ?? 0) + 4;
-            this.emit({ type: 'shield', amount: 4 });
-          }
-          if (healAmount > 0) {
-            const gained = Math.min(this.hero.maxHp - this.hero.hp, healAmount);
-            if (gained > 0) {
-              this.hero.hp += gained;
-              this.emit({ type: 'heal', amount: gained });
+            let healAmount = 0;
+            if (event.judgment === 'perfect' && this.hero.relics.includes('healingHymn')) healAmount += 1;
+            if (crit && this.hero.relics.includes('vampFang')) healAmount += 2;
+            if (this.biomeId === 'fungal' && this.session.combo > 0 && this.session.combo % 8 === 0) {
+              healAmount += 3;
+            }
+            if (this.hero.relics.includes('prismLens') && this.session.combo > 0 && this.session.combo % 5 === 0) {
+              healAmount += 4;
+              this.hero.shield = (this.hero.shield ?? 0) + 4;
+              this.emit({ type: 'shield', amount: 4 });
+            }
+            if (healAmount > 0) {
+              const gained = Math.min(this.hero.maxHp - this.hero.hp, healAmount);
+              if (gained > 0) {
+                this.hero.hp += gained;
+                this.emit({ type: 'heal', amount: gained });
+              }
             }
           }
 

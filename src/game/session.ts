@@ -1,9 +1,11 @@
 import { BEATS_PER_BAR, type MusicSource, type NoteEvent, type StaffNote } from '../music/generator';
+import { keyAlter } from '../music/theory';
 
 export type GameMode = 'wait' | 'tempo';
 export type Judgment = 'perfect' | 'great' | 'good' | 'miss';
 export type HitJudgment = Exclude<Judgment, 'miss'>;
 export type EventStatus = 'pending' | 'hit' | 'missed';
+export type SmallErrorKind = 'accidental' | 'octave';
 
 export interface SessionConfig {
   /** wait = the music stops until you play the right notes; tempo = the music keeps going. */
@@ -31,13 +33,14 @@ export interface EventState {
   readonly offsets: number[];
   judgment: Judgment | null;
   hadMistake: boolean;
+  smallError: SmallErrorKind | null;
   reactionMs: number | null;
   resolvedAtMs: number | null;
   lastMistakeMs: number | null;
 }
 
 export type SessionEvent =
-  | { type: 'hit'; state: EventState; judgment: HitJudgment; points: number }
+  | { type: 'hit'; state: EventState; judgment: HitJudgment; points: number; smallError?: SmallErrorKind }
   | { type: 'partial'; state: EventState; midi: number }
   | { type: 'miss'; state: EventState }
   | { type: 'wrong'; midi: number; target: EventState | null }
@@ -68,6 +71,7 @@ export const FLOW_MAX = 100;
 export const FLOW_DURATION_MS = 10_000;
 export const FLOW_SCORE_FACTOR = 2;
 export const MAX_MULTIPLIER = 8;
+export const SMALL_ERROR_REWARD_FACTOR = 0.5;
 const MAX_BPM = 220;
 const TEMPO_STEP = 4;
 const LOOKAHEAD_BEATS = 8;
@@ -352,6 +356,39 @@ export class GameSession {
       else this.emit({ type: 'partial', state: best, midi });
       return;
     }
+
+    // Small-error fallback: wrong octave or missed accidental yields fractional credit.
+    let nearState: EventState | null = null;
+    let nearNote: StaffNote | undefined;
+    let nearKind: SmallErrorKind | null = null;
+    let nearOffset = Infinity;
+    for (let i = this.firstPending; i < this.events.length; i++) {
+      const state = this.events[i];
+      const offset = this.offsetMs(state);
+      if (offset < -maxEarly) break;
+      const earlyLimit = state.event.grace ? maxEarly : good;
+      if (state.status !== 'pending' || offset > good || offset < -earlyLimit) continue;
+      for (const n of state.event.notes) {
+        if (state.matched.has(n.midi)) continue;
+        const kind = this.classifySmallError(n, midi);
+        if (kind && Math.abs(offset) < Math.abs(nearOffset)) {
+          nearState = state;
+          nearNote = n;
+          nearKind = kind;
+          nearOffset = offset;
+        }
+      }
+    }
+    if (nearState && nearNote && nearKind) {
+      nearState.matched.add(nearNote.midi);
+      nearState.offsets.push(nearOffset);
+      nearState.hadMistake = true;
+      nearState.smallError = nearState.smallError ?? nearKind;
+      if (nearState.matched.size === nearState.event.notes.length) this.resolveHit(nearState, 'good');
+      else this.emit({ type: 'partial', state: nearState, midi });
+      return;
+    }
+
     // Noodling during the count-in is fine.
     if (this.beat < -1) return;
     const nearby = this.nearestPending(good * 2);
@@ -390,29 +427,60 @@ export class GameSession {
     return this.config.acceptAnyOctave ? mod12(a) === mod12(b) : a === b;
   }
 
+  private classifySmallError(note: StaffNote, midi: number): SmallErrorKind | null {
+    if (!this.config.acceptAnyOctave && mod12(midi) === mod12(note.midi) && midi !== note.midi) {
+      return 'octave';
+    }
+    if (note.pitch.alter !== 0 && midi === note.midi - note.pitch.alter) {
+      return 'accidental';
+    }
+    if (note.pitch.alter === 0) {
+      const ka = keyAlter(this.source.key, note.pitch.step);
+      if (ka !== 0 && midi === note.midi + ka) return 'accidental';
+    }
+    return null;
+  }
+
   private resolveHit(state: EventState, judgment: HitJudgment): void {
+    const smallError = state.smallError;
+    const effectiveJudgment: HitJudgment = smallError ? 'good' : judgment;
     state.status = 'hit';
-    state.judgment = judgment;
+    state.judgment = effectiveJudgment;
     state.resolvedAtMs = this.timeMs;
-    this.stats[judgment]++;
+    this.stats[effectiveJudgment]++;
     if (!state.hadMistake) this.stats.firstTry++;
     if (state.reactionMs !== null) {
       this.stats.reactionSumMs += state.reactionMs;
       this.stats.reactionCount++;
     }
-    this.combo++;
-    this.maxCombo = Math.max(this.maxCombo, this.combo);
-    const points = Math.round(BASE_POINTS[judgment] * this.multiplier * (this.flowActive ? FLOW_SCORE_FACTOR : 1));
+    if (!smallError) {
+      this.combo++;
+      this.maxCombo = Math.max(this.maxCombo, this.combo);
+    }
+    const rewardFactor = smallError ? SMALL_ERROR_REWARD_FACTOR : 1;
+    const points = Math.max(
+      1,
+      Math.round(BASE_POINTS[effectiveJudgment] * rewardFactor * this.multiplier * (this.flowActive ? FLOW_SCORE_FACTOR : 1)),
+    );
     this.score += points;
-    this.health = Math.min(MAX_HEALTH, this.health + (judgment === 'perfect' ? 2 : 1));
+    this.health = Math.min(MAX_HEALTH, this.health + (smallError ? 0 : effectiveJudgment === 'perfect' ? 2 : 1));
     if (!this.flowActive && this.flow < FLOW_MAX) {
-      this.flow = Math.min(FLOW_MAX, this.flow + FLOW_GAIN[judgment]);
+      const flowGain = smallError
+        ? Math.max(1, Math.round(FLOW_GAIN[effectiveJudgment] * SMALL_ERROR_REWARD_FACTOR))
+        : FLOW_GAIN[effectiveJudgment];
+      this.flow = Math.min(FLOW_MAX, this.flow + flowGain);
       if (this.flow >= FLOW_MAX) this.emit({ type: 'flowReady' });
     }
     this.advancePending();
-    this.source.recordPerformance?.(judgment);
-    this.emit({ type: 'hit', state, judgment, points });
-    if (COMBO_MILESTONES.includes(this.combo)) this.emit({ type: 'combo', combo: this.combo });
+    if (!smallError) this.source.recordPerformance?.(effectiveJudgment);
+    this.emit({
+      type: 'hit',
+      state,
+      judgment: effectiveJudgment,
+      points,
+      ...(smallError ? { smallError } : {}),
+    });
+    if (!smallError && COMBO_MILESTONES.includes(this.combo)) this.emit({ type: 'combo', combo: this.combo });
   }
 
   private resolveMiss(state: EventState): void {
@@ -503,6 +571,7 @@ function createEventState(event: NoteEvent): EventState {
     offsets: [],
     judgment: null,
     hadMistake: false,
+    smallError: null,
     reactionMs: null,
     resolvedAtMs: null,
     lastMistakeMs: null,

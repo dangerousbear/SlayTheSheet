@@ -536,4 +536,45 @@ describe('Combat', () => {
     expect(lethalSession.finished).toBe(true);
     combatLethal.destroy();
   });
+
+  it('deals fractional damage and shield on small errors without enraging the monster or draining miss penalty HP', () => {
+    let delivered = false;
+    const src: MusicSource = {
+      key: keyByName('G'),
+      clefs: ['treble'],
+      adaptationLevel: -0.8,
+      generateBars: () => {
+        if (delivered) return [];
+        delivered = true;
+        return [
+          { id: 1, beat: 0, duration: 1, notes: [{ pitch: { step: 3, octave: 4, alter: 1 }, midi: 66, clef: 'treble', accidental: 1 }] }, // F#4
+          { id: 2, beat: 1, duration: 1, notes: [{ pitch: { step: 4, octave: 4, alter: 0 }, midi: 67, clef: 'treble', accidental: null }] }, // G4
+        ];
+      },
+    };
+    const session = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), src);
+    const hero = makeHero({ hp: 100, maxHp: 100, relics: ['vampFang'] });
+    const monster = instantiate(monsterById('offkey-slime'), 0, 1); // 60 HP, 8 dmg, 7000ms
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+    const log: CombatEvent[] = [];
+    combat.on((e) => log.push(e));
+
+    // Beat 0: play natural F4 (65) on accidental F#4 (66) -> 50% of 'good' damage (4 * 0.5 = 2), non-crit, half shield
+    session.noteOn(65);
+    const smallHit = log.find((e) => e.type === 'heroStrike');
+    expect(smallHit).toMatchObject({ damage: 2, crit: false, judgment: 'good' });
+    expect(combat.monsterHp).toBe(monster.maxHp - 2);
+    expect(combat.enrage).toBe(0);
+    expect(hero.hp).toBe(100);
+    expect(hero.shield).toBeGreaterThan(0);
+
+    // Beat 1: play wrong octave G5 (79) on G4 (67) -> fractional hit without enrage
+    const hpBeforeSecond = combat.monsterHp;
+    advanceBoth(session, combat, 1000);
+    session.noteOn(79);
+    expect(hpBeforeSecond - combat.monsterHp).toBe(2);
+    expect(combat.enrage).toBe(0);
+    expect(log.some((e) => e.type === 'missPenalty')).toBe(false);
+    combat.destroy();
+  });
 });
