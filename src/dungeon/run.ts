@@ -541,15 +541,17 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   const maxBpm = world.index === 1 ? Math.min(64, s.bpm + 12) : Math.min(144, s.bpm + 16);
   s.bpm = clamp(scaledBpm, minBpm, maxBpm);
 
-  // 3. Harmonic chords bounded by World tier (slow brutish monsters trade speed for light 2-note chords in W2–W3)
+  // 3. Harmonic chords bounded by World tier (slow brutish & chord-signature monsters unlock light 2-note chords in W2–W3)
   if (world.index === 1) {
     s.maxChordSize = 1;
     s.chordChance = 0;
   } else if (world.index <= 3) {
     const slowBrute = (m.bpmMult ?? 1) < 1 && (m.chordChance ?? 0) > 0 && m.chordCap !== 1;
-    if (slowBrute) {
+    const signatureChords = m.chordVoicing === 'inversions' || m.chordVoicing === 'clusters';
+    if ((slowBrute || signatureChords) && (m.chordChance ?? 0) > 0) {
       s.maxChordSize = 2;
-      s.chordChance = Math.min(0.24, Number((m.chordChance! * 0.7).toFixed(3)));
+      const cap = signatureChords ? 0.28 : 0.24;
+      s.chordChance = Math.min(cap, Number((m.chordChance! * 0.7).toFixed(3)));
     }
   } else {
     const worldMaxChord = world.index >= 7 ? 3 : 2;

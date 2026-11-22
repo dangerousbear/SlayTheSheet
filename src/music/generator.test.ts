@@ -585,4 +585,81 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     }
     expect(maxConsecutiveZero).toBeLessThanOrEqual(5);
   });
+
+  it('produces unmistakable structured motifs for trill, scaleRun, arpeggio, ostinato, and tritone within bounds', () => {
+    // Trill: high frequency of A-B-A-B adjacent turns (> 25 over 32 bars)
+    const trill = stepDiffs(generate(monoTreble({ melodicStyle: 'trill', handBias: 'treble' }), 32, 401).events);
+    let trillTurns = 0;
+    for (let i = 2; i < trill.indices.length; i++) {
+      if (trill.indices[i] === trill.indices[i - 2] && Math.abs(trill.indices[i - 1] - trill.indices[i]) === 1) {
+        trillTurns++;
+      }
+    }
+    expect(trillTurns).toBeGreaterThan(25);
+
+    // ScaleRun: commits to long consecutive unidirectional staircases (>= 4 steps in a row)
+    const run = stepDiffs(generate(monoTreble({ melodicStyle: 'scaleRun' }), 32, 402).events);
+    let bestRunLen = 0;
+    let curLen = 0;
+    let curDir = 0;
+    for (const d of run.diffs) {
+      if ((d === 1 || d === -1) && (curDir === 0 || d === curDir)) {
+        curLen++;
+        curDir = d;
+      } else if (d === 1 || d === -1) {
+        curLen = 1;
+        curDir = d;
+      } else {
+        curLen = 0;
+        curDir = 0;
+      }
+      bestRunLen = Math.max(bestRunLen, curLen);
+    }
+    expect(bestRunLen).toBeGreaterThanOrEqual(4);
+
+    // Arpeggio: outlines broken triad sequences (+2, +2 or -2, -2)
+    const arp = stepDiffs(generate(monoTreble({ melodicStyle: 'arpeggio' }), 32, 403).events);
+    let brokenTriads = 0;
+    for (let i = 1; i < arp.diffs.length; i++) {
+      if (Math.abs(arp.diffs[i]) === 2 && arp.diffs[i] === arp.diffs[i - 1]) brokenTriads++;
+    }
+    expect(brokenTriads).toBeGreaterThanOrEqual(5);
+
+    // Ostinato: repeats exact 4-note motifs
+    const ost = stepDiffs(generate(monoTreble({ melodicStyle: 'ostinato' }), 24, 404).events);
+    let motifRepeats = 0;
+    for (let i = 4; i + 3 < ost.indices.length; i++) {
+      if (
+        ost.indices[i] === ost.indices[i - 4] &&
+        ost.indices[i + 1] === ost.indices[i - 3] &&
+        ost.indices[i + 2] === ost.indices[i - 2] &&
+        ost.indices[i + 3] === ost.indices[i - 1]
+      ) {
+        motifRepeats++;
+      }
+    }
+    expect(motifRepeats).toBeGreaterThanOrEqual(3);
+
+    // Tritone: emits > 15 true 6-semitone intervals over 32 bars
+    const triEvents = generate(monoTreble({ melodicStyle: 'tritone', accidentalChance: 0.45 }), 32, 405).events;
+    let triIntervals = 0;
+    for (let i = 1; i < triEvents.length; i++) {
+      if (Math.abs(triEvents[i].notes[0].midi - triEvents[i - 1].notes[0].midi) % 12 === 6) triIntervals++;
+    }
+    expect(triIntervals).toBeGreaterThan(15);
+
+    // Bounds & maxLeap invariant across all structured styles
+    for (const style of ['trill', 'ostinato', 'scaleRun', 'arpeggio', 'lament', 'pendulum', 'echo', 'tritone'] as const) {
+      const cfg = monoTreble({ melodicStyle: style, trebleRange: [d('C4'), d('E5')], maxLeap: 3, accidentalChance: 0.25 });
+      const { events } = generate(cfg, 20, 406);
+      let prevIdx: number | null = null;
+      for (const e of events) {
+        const idx = diatonicIndex(e.notes[0].pitch);
+        expect(idx).toBeGreaterThanOrEqual(d('C4'));
+        expect(idx).toBeLessThanOrEqual(d('E5'));
+        if (prevIdx !== null) expect(Math.abs(idx - prevIdx)).toBeLessThanOrEqual(3);
+        prevIdx = idx;
+      }
+    }
+  });
 });

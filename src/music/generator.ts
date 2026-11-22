@@ -123,6 +123,26 @@ export class MusicGenerator implements MusicSource {
     treble: { phrase: [], replay: [], mode: 'retro' },
     bass: { phrase: [], replay: [], mode: 'retro' },
   };
+  private readonly trillState: Record<Clef, { a: number; b: number; remaining: number; onB: boolean } | null> = {
+    treble: null,
+    bass: null,
+  };
+  private readonly ostinatoState: Record<Clef, { motif: number[]; pos: number; repeatsLeft: number } | null> = {
+    treble: null,
+    bass: null,
+  };
+  private readonly scaleRunState: Record<Clef, { dir: 1 | -1; remaining: number } | null> = {
+    treble: null,
+    bass: null,
+  };
+  private readonly arpState: Record<Clef, { tones: number[]; pos: number; dir: 1 | -1; stepsLeft: number } | null> = {
+    treble: null,
+    bass: null,
+  };
+  private readonly lamentState: Record<Clef, { remaining: number } | null> = {
+    treble: null,
+    bass: null,
+  };
   private twelveToneRow: number[] = [];
   private inversionPhase = 0;
   private lastHands: Clef[] = [];
@@ -232,7 +252,7 @@ export class MusicGenerator implements MusicSource {
         if (p.level <= 1) {
           w *= 1 + 1.8 * ease;
           if (p.durations.some((d) => d >= 2)) w *= 1 + 0.6 * ease;
-        } else {
+        } else if (!(style === 'syncopated' && p.syncopated)) {
           w *= Math.max(0.15, 1 - 0.75 * ease);
         }
       } else if (adapt > 0) {
@@ -248,14 +268,14 @@ export class MusicGenerator implements MusicSource {
         }
       }
       if (style === 'heavy') {
-        if (p.durations.some((d) => d >= 2)) w *= 2.4;
-        if (p.durations.filter((d) => d === 0.5).length >= 4) w *= 0.5;
+        if (p.durations.some((d) => d >= 2)) w *= 3.2;
+        if (p.durations.filter((d) => d === 0.5).length >= 4) w *= 0.3;
       } else if (style === 'march') {
         if (!p.durations.includes(4) && !p.durations.some((d) => d === 1.5 || d === 3)) w *= 2.4;
       } else if (style === 'flowing') {
         if (p.durations.includes(2)) w *= 2.2;
       } else if (style === 'dotted') {
-        if (p.durations.some((d) => d === 1.5 || d === 3)) w *= 2.8;
+        if (p.durations.some((d) => d === 1.5 || d === 3)) w *= 3.5;
       } else if (style === 'syncopated') {
         if (p.syncopated) w *= 4.5;
         else if (p.level >= 2) w *= 0.65;
@@ -269,11 +289,11 @@ export class MusicGenerator implements MusicSource {
     if (this.clefs.length === 1) return [this.clefs[0]];
     if (this.rng.chance(this.effectiveHandsTogether())) return ['treble', 'bass'];
     const bias = this.settings.handBias ?? 'balanced';
-    if (bias === 'treble') return [this.rng.chance(0.8) ? 'treble' : 'bass'];
-    if (bias === 'bass') return [this.rng.chance(0.8) ? 'bass' : 'treble'];
+    if (bias === 'treble') return [this.rng.chance(0.9) ? 'treble' : 'bass'];
+    if (bias === 'bass') return [this.rng.chance(0.9) ? 'bass' : 'treble'];
     const previous = this.lastHands.length === 1 ? this.lastHands[0] : null;
     if (this.settings.melodicStyle === 'pendulum' && previous) {
-      return [this.rng.chance(0.72) ? (previous === 'treble' ? 'bass' : 'treble') : previous];
+      return [this.rng.chance(0.85) ? (previous === 'treble' ? 'bass' : 'treble') : previous];
     }
     if (previous && this.rng.chance(0.65)) return [previous];
     return [this.rng.chance(0.5) ? 'treble' : 'bass'];
@@ -317,35 +337,61 @@ export class MusicGenerator implements MusicSource {
     return notes.flat();
   }
 
-  private generateHand(clef: Clef): StaffNote[] {
-    if (this.settings.melodicStyle === 'atonal') {
-      const pick = this.nextAtonalPick(clef);
-      if (pick) {
-        this.updatePhraseState(clef, pick.index);
-        const diatonics = this.shouldPlayChord() ? this.buildChord(clef, pick.index) : [pick.index];
-        const useAlter = diatonics.length === 1 && pick.alter !== null ? pick.alter : null;
-        const staffNotes = diatonics.map((index) => {
-          const inKey = pitchInKey(this.key, index);
-          const pitch: Pitch = index === pick.index && useAlter !== null ? { ...inKey, alter: useAlter } : inKey;
-          return { pitch, midi: pitchToMidi(pitch), clef, accidental: null };
-        });
-        this.lastMidi[clef] = staffNotes[0]?.midi ?? this.lastMidi[clef];
-        return staffNotes;
-      }
-    }
-
-    const melody = this.nextEchoOrMelodyDiatonic(clef);
-    this.updatePhraseState(clef, melody);
-    const diatonics = this.shouldPlayChord() ? this.buildChord(clef, melody) : [melody];
-    // Random accidentals only on single notes, so chords stay consonant.
-    const melodyAlter = diatonics.length === 1 ? this.chromaticAlter(melody, clef) : null;
-    const staffNotes = diatonics.map((index) => {
-      const inKey = pitchInKey(this.key, index);
-      const pitch: Pitch = index === melody && melodyAlter !== null ? { ...inKey, alter: melodyAlter } : inKey;
+  private emitPickedHand(clef: Clef, index: number, alter: Alter | null): StaffNote[] {
+    this.updatePhraseState(clef, index);
+    const diatonics = this.shouldPlayChord() ? this.buildChord(clef, index) : [index];
+    // Chromatic alterations apply only on single notes, so chords stay consonant.
+    const useAlter = diatonics.length === 1 ? alter : null;
+    const staffNotes = diatonics.map((idx) => {
+      const inKey = pitchInKey(this.key, idx);
+      const pitch: Pitch = idx === index && useAlter !== null ? { ...inKey, alter: useAlter } : inKey;
       return { pitch, midi: pitchToMidi(pitch), clef, accidental: null };
     });
     this.lastMidi[clef] = staffNotes[0]?.midi ?? this.lastMidi[clef];
     return staffNotes;
+  }
+
+  private generateHand(clef: Clef): StaffNote[] {
+    if (this.settings.melodicStyle === 'atonal') {
+      const pick = this.nextAtonalPick(clef);
+      if (pick) return this.emitPickedHand(clef, pick.index, pick.alter);
+    }
+
+    if (
+      this.settings.melodicStyle === 'tritone' &&
+      this.effectiveAccidentalChance() > 0 &&
+      this.handNotes[clef] % 2 === 1 &&
+      this.rng.chance(0.8)
+    ) {
+      const tri = this.pickTritoneTarget(clef);
+      if (tri) return this.emitPickedHand(clef, tri.index, tri.alter);
+    }
+
+    const melody = this.nextStyledMelodyDiatonic(clef);
+    return this.emitPickedHand(clef, melody, this.chromaticAlter(melody, clef));
+  }
+
+  private pickTritoneTarget(clef: Clef): { index: number; alter: Alter | null } | null {
+    const prevMidi = this.lastMidi[clef];
+    if (prevMidi === null) return null;
+    const [lo, hi] = this.range(clef);
+    const [minMidi, maxMidi] = this.midiBounds;
+    const last = this.last[clef];
+    const maxLeap = this.effectiveMaxLeap();
+    const opts: { index: number; alter: Alter | null }[] = [];
+    for (let index = lo; index <= hi; index++) {
+      if (last !== null && Math.abs(index - last) > maxLeap) continue;
+      const base = pitchInKey(this.key, index);
+      const step = pitchFromDiatonic(index).step;
+      for (const a of [null, -1, 0, 1] as (Alter | null)[]) {
+        const pitch = a === null ? base : { ...base, alter: a };
+        if (a !== null && (a === base.alter || isRareSpelling(step, a))) continue;
+        const midi = pitchToMidi(pitch);
+        if (midi < minMidi || midi > maxMidi || midi === prevMidi) continue;
+        if (Math.abs(midi - prevMidi) % 12 === 6) opts.push({ index, alter: a });
+      }
+    }
+    return opts.length > 0 ? this.rng.pick(opts) : null;
   }
 
   private relKeyDegree(index: number): number {
@@ -353,10 +399,47 @@ export class MusicGenerator implements MusicSource {
     return (((index - tonicStep) % 7) + 7) % 7;
   }
 
-  private nextEchoOrMelodyDiatonic(clef: Clef): number {
-    if (this.settings.melodicStyle !== 'echo') return this.nextMelodyDiatonic(clef);
-    const st = this.echoState[clef];
+  private isValidDiatonicRaw(index: number): boolean {
+    if (this.settings.scaleFilter === 'pentatonic') {
+      const deg = this.relKeyDegree(index);
+      if (deg !== 0 && deg !== 1 && deg !== 2 && deg !== 4 && deg !== 5) return false;
+    }
+    const [minMidi, maxMidi] = this.midiBounds;
+    const midi = pitchToMidi(pitchInKey(this.key, index));
+    return midi >= minMidi && midi <= maxMidi;
+  }
+
+  private isValidDiatonic(clef: Clef, index: number, lo: number, hi: number): boolean {
+    if (index < lo || index > hi) return false;
+    const last = this.last[clef];
+    if (last !== null && Math.abs(index - last) > this.effectiveMaxLeap()) return false;
+    return this.isValidDiatonicRaw(index);
+  }
+
+  private nextStyledMelodyDiatonic(clef: Clef): number {
     const [lo, hi] = this.range(clef);
+    switch (this.settings.melodicStyle) {
+      case 'echo':
+        return this.nextEchoDiatonic(clef, lo, hi);
+      case 'trill':
+        return this.nextTrillDiatonic(clef, lo, hi);
+      case 'ostinato':
+        return this.nextOstinatoDiatonic(clef, lo, hi);
+      case 'scaleRun':
+        return this.nextScaleRunDiatonic(clef, lo, hi);
+      case 'arpeggio':
+        return this.nextArpeggioDiatonic(clef, lo, hi);
+      case 'lament':
+        return this.nextLamentDiatonic(clef, lo, hi);
+      case 'pendulum':
+        return this.nextPendulumDiatonic(clef, lo, hi);
+      default:
+        return this.nextMelodyDiatonic(clef);
+    }
+  }
+
+  private nextEchoDiatonic(clef: Clef, lo: number, hi: number): number {
+    const st = this.echoState[clef];
     const [minMidi, maxMidi] = this.midiBounds;
     const maxLeap = this.effectiveMaxLeap();
     const last = this.last[clef];
@@ -383,6 +466,183 @@ export class MusicGenerator implements MusicSource {
       st.phrase = [];
     }
     return melody;
+  }
+
+  private nextTrillDiatonic(clef: Clef, lo: number, hi: number): number {
+    const st = this.trillState[clef];
+    if (st && st.remaining > 0) {
+      const next = st.onB ? st.b : st.a;
+      st.onB = !st.onB;
+      st.remaining--;
+      if (this.isValidDiatonic(clef, next, lo, hi)) return next;
+      this.trillState[clef] = null;
+    }
+    const seed = this.nextMelodyDiatonic(clef);
+    const upperPref = this.settings.handBias === 'treble' || seed <= lo;
+    const firstTry = seed + (upperPref ? 1 : -1);
+    const secondTry = seed + (upperPref ? -1 : 1);
+    const partner = this.isValidDiatonic(clef, firstTry, lo, hi)
+      ? firstTry
+      : this.isValidDiatonic(clef, secondTry, lo, hi)
+        ? secondTry
+        : null;
+    if (partner !== null) {
+      this.trillState[clef] = { a: seed, b: partner, remaining: this.rng.int(3, 5), onB: true };
+    }
+    return seed;
+  }
+
+  private nextOstinatoDiatonic(clef: Clef, lo: number, hi: number): number {
+    let st = this.ostinatoState[clef];
+    if (st && st.pos >= st.motif.length) {
+      if (st.repeatsLeft > 0) {
+        st.pos = 0;
+        st.repeatsLeft--;
+      } else {
+        st = null;
+        this.ostinatoState[clef] = null;
+      }
+    }
+    if (st && st.pos < st.motif.length) {
+      const candidate = st.motif[st.pos];
+      st.pos++;
+      if (this.isValidDiatonic(clef, candidate, lo, hi)) return candidate;
+      this.ostinatoState[clef] = null;
+    }
+    const base = this.nextMelodyDiatonic(clef);
+    const maxLeap = this.effectiveMaxLeap();
+    const neighbors = [1, -1, 2, -2, Math.min(3, maxLeap), -Math.min(3, maxLeap)]
+      .map((d) => base + d)
+      .filter((n) => n !== base && Math.abs(n - base) <= maxLeap && n >= lo && n <= hi && this.isValidDiatonicRaw(n));
+    if (neighbors.length === 0) return base;
+    const nb = this.rng.pick(neighbors);
+    const motif = this.rng.chance(0.55) ? [base, base, nb, base] : [base, nb, nb, base];
+    this.ostinatoState[clef] = { motif, pos: 1, repeatsLeft: this.rng.int(1, 2) };
+    return base;
+  }
+
+  private nextScaleStep(clef: Clef, from: number, dir: 1 | -1, lo: number, hi: number): number | null {
+    const stepLimit = this.settings.scaleFilter === 'pentatonic' ? 2 : 1;
+    for (let d = 1; d <= stepLimit; d++) {
+      const idx = from + dir * d;
+      if (this.isValidDiatonic(clef, idx, lo, hi)) return idx;
+    }
+    return null;
+  }
+
+  private nextScaleRunDiatonic(clef: Clef, lo: number, hi: number): number {
+    const last = this.last[clef];
+    if (last === null) {
+      this.scaleRunState[clef] = { dir: this.rng.chance(0.5) ? 1 : -1, remaining: this.rng.int(5, 7) };
+      return this.nextMelodyDiatonic(clef);
+    }
+    let st = this.scaleRunState[clef];
+    if (!st || st.remaining <= 0) {
+      const goUp = last <= lo + 2 ? true : last >= hi - 2 ? false : this.rng.chance(0.5);
+      st = { dir: goUp ? 1 : -1, remaining: this.rng.int(5, 8) };
+      this.scaleRunState[clef] = st;
+    }
+    let next = this.nextScaleStep(clef, last, st.dir, lo, hi);
+    if (next === null) {
+      st.dir = (st.dir === 1 ? -1 : 1) as 1 | -1;
+      st.remaining = this.rng.int(4, 7);
+      next = this.nextScaleStep(clef, last, st.dir, lo, hi);
+    }
+    if (next !== null) {
+      st.remaining--;
+      return next;
+    }
+    this.scaleRunState[clef] = null;
+    return this.nextMelodyDiatonic(clef);
+  }
+
+  private nextArpeggioDiatonic(clef: Clef, lo: number, hi: number): number {
+    const maxLeap = this.effectiveMaxLeap();
+    if (maxLeap < 2) return this.nextMelodyDiatonic(clef);
+    const st = this.arpState[clef];
+    if (st && st.stepsLeft > 0) {
+      let nextPos = st.pos + st.dir;
+      if (nextPos >= st.tones.length || nextPos < 0) {
+        st.dir = (st.dir === 1 ? -1 : 1) as 1 | -1;
+        nextPos = st.pos + st.dir;
+      }
+      if (nextPos >= 0 && nextPos < st.tones.length) {
+        const target = st.tones[nextPos];
+        if (this.isValidDiatonic(clef, target, lo, hi)) {
+          st.pos = nextPos;
+          st.stepsLeft--;
+          return target;
+        }
+      }
+      this.arpState[clef] = null;
+    }
+    const anchor = this.nextMelodyDiatonic(clef);
+    const upRaw = [anchor, anchor + 2, anchor + 4, ...(maxLeap >= 3 ? [anchor + 7] : [])].filter(
+      (t) => t >= lo && t <= hi && this.isValidDiatonicRaw(t),
+    );
+    const downRaw = [anchor - 4, anchor - 2, anchor].filter(
+      (t) => t >= lo && t <= hi && this.isValidDiatonicRaw(t),
+    );
+    let tones = upRaw;
+    let dir: 1 | -1 = 1;
+    if (tones.length < 3 && downRaw.length >= 3) {
+      tones = downRaw;
+      dir = -1;
+    }
+    const contiguous: number[] = tones.length ? [tones[0]] : [];
+    for (let i = 1; i < tones.length; i++) {
+      if (Math.abs(tones[i] - contiguous[contiguous.length - 1]) <= maxLeap) contiguous.push(tones[i]);
+    }
+    const anchorPos = contiguous.indexOf(anchor);
+    if (contiguous.length >= 3 && anchorPos >= 0) {
+      this.arpState[clef] = { tones: contiguous, pos: anchorPos, dir, stepsLeft: this.rng.int(4, 6) };
+      return anchor;
+    }
+    this.arpState[clef] = null;
+    return anchor;
+  }
+
+  private nextLamentDiatonic(clef: Clef, lo: number, hi: number): number {
+    const last = this.last[clef];
+    if (last === null) {
+      this.lamentState[clef] = { remaining: this.rng.int(3, 5) };
+      return this.nextMelodyDiatonic(clef);
+    }
+    const st = this.lamentState[clef];
+    if (st && st.remaining > 0) {
+      const down = last - 1;
+      if (this.isValidDiatonic(clef, down, lo, hi)) {
+        st.remaining--;
+        return down;
+      }
+      st.remaining = 0;
+    }
+    const liftSteps = Math.min(4, this.effectiveMaxLeap());
+    for (let d = liftSteps; d >= 2; d--) {
+      if (this.isValidDiatonic(clef, last + d, lo, hi)) {
+        this.lamentState[clef] = { remaining: this.rng.int(3, 5) };
+        return last + d;
+      }
+    }
+    this.lamentState[clef] = { remaining: this.rng.int(2, 4) };
+    return this.nextMelodyDiatonic(clef);
+  }
+
+  private nextPendulumDiatonic(clef: Clef, lo: number, hi: number): number {
+    const last = this.last[clef];
+    const anchor = this.anchor[clef];
+    if (last === null || anchor === null || !this.isValidDiatonic(clef, anchor, lo, hi)) {
+      return this.nextMelodyDiatonic(clef);
+    }
+    if (last !== anchor) return anchor;
+    const maxSpread = Math.min(4, this.effectiveMaxLeap());
+    const minSpread = Math.min(2, maxSpread);
+    const candidates: number[] = [];
+    for (let d = minSpread; d <= maxSpread; d++) {
+      if (this.isValidDiatonic(clef, anchor + d, lo, hi)) candidates.push(anchor + d);
+      if (this.isValidDiatonic(clef, anchor - d, lo, hi)) candidates.push(anchor - d);
+    }
+    return candidates.length > 0 ? this.rng.pick(candidates) : this.nextMelodyDiatonic(clef);
   }
 
   private nextAtonalPick(clef: Clef): { index: number; alter: Alter | null } | null {
@@ -571,7 +831,8 @@ export class MusicGenerator implements MusicSource {
     const [lo, hi] = this.range(clef);
     const [minMidi, maxMidi] = this.midiBounds;
     const last = this.last[clef];
-    const center = (lo + hi) / 2;
+    const biasShift = this.settings.handBias === 'treble' ? 0.62 : this.settings.handBias === 'bass' ? 0.35 : 0.5;
+    const center = lo + (hi - lo) * biasShift;
     const halfSpan = Math.max(1, (hi - lo) / 2);
     const maxLeap = this.effectiveMaxLeap();
     // Harder settings flatten the interval curve moderately so leaps still accent close steps.
