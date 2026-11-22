@@ -141,8 +141,8 @@ export class FightController {
           <div class="hud-left">
             <div class="fight-room">${world.icon} W${world.index} · Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
-            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)}${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title)} (${esc(keyInfo.shortLabel)}) · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
-            <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
+            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)}${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title.replace(/^Key of /, ''))} · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
+            <div class="combo"><span class="mult">×1</span><span class="combo-count">0</span></div>
           </div>
           <div class="hud-right">
             <button class="btn potion-btn" data-potion title="Drink Healing Potion (+${POTION_HEAL} HP)">🧪 ×${run.hero.potions}</button>

@@ -559,17 +559,25 @@ function renderCampTabContent(app: App, resonance: ReturnType<typeof computeReso
       .join('')}`;
 }
 
-function describeWorldBand(w: WorldDef): string {
+function worldBandPills(w: WorldDef): string {
   const keys =
     w.base.keys.length === 1
-      ? 'C Major only'
+      ? 'C Major'
       : w.base.keys.length <= 3
         ? w.base.keys.join(' / ')
         : `Up to ${Math.max(...w.base.keys.map((k) => Math.abs(keyByName(k).fifths)))}♯/♭`;
-  const rhythm = ['Quarter notes', 'Halves & quarters', 'Up to 8th notes', 'Up to dotted rhythms'][w.base.rhythm];
+  const rhythm = ['Quarters', '+ Halves', '+ Eighths', '+ Dotted'][w.base.rhythm];
   const harmony = w.base.maxChordSize >= 3 ? 'Triads' : w.base.maxChordSize >= 2 ? '2-note chords' : 'Single notes';
-  const hands = w.base.handsTogether > 0 ? `${Math.round(w.base.handsTogether * 100)}% hands together` : 'One hand at a time';
-  return `🎼 ${keys} · ⏱ ${w.base.bpm}–${w.base.bpm + w.ramp.bpm} BPM · ${rhythm} · ${harmony} · ${hands} · Lv ${difficultyRating(w.base)}`;
+  const hands = w.base.handsTogether > 0 ? `${Math.round(w.base.handsTogether * 100)}% hands together` : 'One hand';
+  const pills = [
+    `🎼 ${keys}`,
+    `♩ ${w.base.bpm}–${w.base.bpm + w.ramp.bpm} BPM`,
+    `🎵 ${rhythm}`,
+    `🎹 ${harmony}`,
+    `🙌 ${hands}`,
+    `Lv ${difficultyRating(w.base)}`,
+  ];
+  return `<div class="world-band-pills">${pills.map((p) => `<span class="band-pill">${esc(p)}</span>`).join('')}</div>`;
 }
 
 function renderCamp(app: App): void {
@@ -665,8 +673,8 @@ function renderCamp(app: App): void {
         }).join('')}
       </div>
       <div class="world-band-summary">
-        <b>${selectedWorld.icon} World ${selectedWorld.index} — ${esc(selectedWorld.name)}:</b> ${esc(selectedWorld.blurb)}
-        <div class="muted" style="font-size:12px;margin-top:4px">${esc(describeWorldBand(selectedWorld))}</div>
+        <div class="world-band-blurb"><b>${selectedWorld.icon} World ${selectedWorld.index} — ${esc(selectedWorld.name)}:</b> ${esc(selectedWorld.blurb)}</div>
+        ${worldBandPills(selectedWorld)}
       </div>
     </section>
 
@@ -674,8 +682,8 @@ function renderCamp(app: App): void {
       <div class="camp-hero-left">
         <canvas class="class-portrait" width="88" height="88" data-hero-portrait></canvas>
         <div>
-          <div class="camp-class-kicker">${activeClass.icon} ${esc(activeClass.name)} · ❤️ ${startHp} Starting HP</div>
-          <h2>Descend into World ${selectedWorld.index}: ${esc(selectedWorld.name)}</h2>
+          <div class="camp-class-kicker">${activeClass.icon} Active Hero · ❤️ ${startHp} HP</div>
+          <h2>${esc(activeClass.name)}</h2>
           <p class="muted" style="font-size:14px">${esc(activeClass.passiveName)}: ${esc(activeClass.passiveDesc)}</p>
           <div class="resonance-summary">
             <b>Sight-Reading Resonance:</b> ${resonance.masteredNotes} mastered notes (+${resonance.damageBonusPct}% DMG) · Lv ${resonance.level} (+${resonance.hpBonus} HP) · ${resonance.campaignStars}★ (+${resonance.crystalBonusPct}% Crystals)
@@ -875,21 +883,10 @@ function renderCamp(app: App): void {
   });
 }
 
-function nodeDetail(run: RunState, node: MapNode): { title: string; detail: string } {
-  if (node.type === 'fight' || node.type === 'elite' || node.type === 'boss') {
-    const music = describeFightMusic(fightDifficulty(run, node));
-    const title = node.type === 'boss' ? 'Act Boss' : node.type === 'elite' ? 'Elite Battle' : 'Battle';
-    const sub =
-      node.type === 'boss'
-        ? 'Boss Chest reward'
-        : node.type === 'elite'
-          ? 'Powerful elite · Relic reward'
-          : 'Mystery enemy';
-    return {
-      title,
-      detail: `${sub} · 🎼 Lv ${music.rating} (${music.summary})`,
-    };
-  }
+function nodeDetail(_run: RunState, node: MapNode): { title: string; detail: string } {
+  if (node.type === 'boss') return { title: 'Act Boss', detail: 'Boss Chest reward' };
+  if (node.type === 'elite') return { title: 'Elite Battle', detail: 'Powerful elite · Relic reward' };
+  if (node.type === 'fight') return { title: 'Battle', detail: 'Mystery enemy' };
   if (node.type === 'event') return { title: 'Mystery Room', detail: 'Random encounter' };
   if (node.type === 'treasure') return { title: 'Treasure Chest', detail: 'Gold & Relic' };
   if (node.type === 'rest') return { title: 'Campfire', detail: 'Heal or Train' };
@@ -952,7 +949,11 @@ function renderActiveRun(app: App, run: RunState): void {
           const bossKnown = (app.profile.dungeon.defeatedMonsters[boss.id] ?? 0) > 0;
           return `
         <section class="card biome-boss-card" data-biome="${biome.id}">
-          <canvas class="boss-preview-canvas${bossKnown ? '' : ' mystery'}" width="68" height="68" data-boss-preview="${boss.id}"></canvas>
+          ${
+            bossKnown
+              ? `<canvas class="boss-preview-canvas" width="68" height="68" data-boss-preview="${boss.id}"></canvas>`
+              : '<div class="boss-mystery-badge" aria-label="Unseen Act Boss">?</div>'
+          }
           <div class="biome-boss-info">
             <div class="biome-aura-line">
               <span>${biome.aura.icon} <b>${esc(biome.aura.name)}:</b></span>
@@ -981,6 +982,14 @@ function renderActiveRun(app: App, run: RunState): void {
               <div class="muted" style="font-size:12px">
                 ${app.midi.connected ? '🎹 MIDI ready — play a note to advance' : '🎹 Connect MIDI, press A–L keys, or click'}
               </div>
+              ${(() => {
+                const combatNode = availNodes.find(
+                  (n) => n.type === 'fight' || n.type === 'elite' || n.type === 'boss',
+                );
+                if (!combatNode) return '';
+                const roomMusic = describeFightMusic(fightDifficulty(run, combatNode));
+                return `<span class="pill small-pill" style="margin-top:6px" title="${esc(roomMusic.summary)}">🎼 Lv ${roomMusic.rating} · ${esc(roomMusic.summary)}</span>`;
+              })()}
             </div>
             ${
               !app.midi.connected && app.midi.status !== 'unsupported'

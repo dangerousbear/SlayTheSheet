@@ -233,7 +233,7 @@ export class BattleRenderer {
     // Monster panel sits below the top HUD bar and above the monster; clamp monster height so it never overlaps.
     const panelW = Math.min(290, Math.max(195, w * 0.29));
     const panelX = Math.min(w - panelW - 14, Math.max(w * 0.5, monsterX - panelW / 2));
-    const panelY = 46;
+    const panelY = 58;
     const panelH = this.drawMonsterPanel(panelX, panelY, panelW);
 
     const maxArtH = Math.max(48, baseY - (panelY + panelH + 6));

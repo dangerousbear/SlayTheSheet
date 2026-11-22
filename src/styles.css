@@ -225,7 +225,8 @@ body.playing #screen {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px;
+  padding: 18px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 .grid {
@@ -718,6 +719,19 @@ input[type='range'] {
   margin-bottom: 18px;
 }
 
+.dungeon-records {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.dungeon-records .stat {
+  padding: 10px 14px;
+}
+
+.dungeon-records .stat .value {
+  font-size: 20px;
+}
+
 .stat {
   padding: 16px;
   border-radius: 14px;
@@ -1106,7 +1120,7 @@ input[type='range'] {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 10px;
   background: transparent;
   backdrop-filter: none;
   pointer-events: none;
@@ -1115,7 +1129,7 @@ input[type='range'] {
 
 .battle-countdown {
   top: var(--battle-h);
-  background: radial-gradient(circle at center, rgba(10, 7, 24, 0.58), rgba(10, 7, 24, 0.22));
+  background: radial-gradient(circle at center, rgba(10, 7, 24, 0.52), rgba(10, 7, 24, 0.18));
 }
 
 .countdown-key-card {
@@ -1123,11 +1137,11 @@ input[type='range'] {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 12px 22px;
+  padding: 10px 20px;
   border-radius: 16px;
-  background: rgba(16, 12, 36, 0.9);
-  border: 1px solid rgba(251, 191, 36, 0.55);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  background: rgba(14, 10, 34, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
   text-align: center;
 }
 
@@ -1602,32 +1616,80 @@ input[type='range'] {
   top: 0;
   left: 0;
   right: 0;
-  height: 48px;
+  height: 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 6px 16px;
+  gap: 10px;
+  padding: 0 14px;
   z-index: 2;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(10, 7, 20, 0.68), transparent);
+  background: rgba(11, 8, 26, 0.78);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .fight-hud > * {
   pointer-events: auto;
 }
 
+.fight-hud .hud-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .fight-room {
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13px;
   color: #fde68a;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fight-hud .combo {
+  white-space: nowrap;
+  gap: 5px;
+  font-size: 13px;
+  align-items: center;
+}
+
+.fight-hud .mult {
+  font-size: 16px;
+}
+
+.fight-hud .hud-right {
+  gap: 8px;
+  flex: none;
+}
+
+.fight-hud .icon-btn,
+.fight-hud .hud-piano-pill,
+.fight-hud .potion-btn {
+  height: 34px;
+}
+
+.fight-hud .icon-btn {
+  width: 34px;
+}
+
+.fight-hud .hud-piano-pill {
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.fight-hud .meter {
+  width: 108px;
 }
 
 .potion-btn {
-  padding: 6px 12px;
+  padding: 0 10px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: 12px;
   border-color: rgba(52, 211, 153, 0.45);
   background: rgba(16, 185, 129, 0.18);
 }
@@ -1672,7 +1734,8 @@ input[type='range'] {
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.04);
+  border-top: 2px solid transparent;
+  background: rgba(15, 11, 34, 0.55);
   text-align: left;
   cursor: pointer;
   transition: transform 0.15s, border-color 0.15s, background 0.15s, box-shadow 0.15s;
@@ -1680,18 +1743,19 @@ input[type='range'] {
 
 .world-card:hover:not(:disabled) {
   transform: translateY(-2px);
-  background: var(--card-hover);
+  background: rgba(139, 108, 255, 0.12);
   border-color: rgba(139, 108, 255, 0.5);
 }
 
 .world-card.selected {
   background: rgba(139, 108, 255, 0.18);
-  border-color: rgba(167, 139, 250, 0.8);
+  border-color: rgba(167, 139, 250, 0.72);
+  border-top-color: #a78bfa;
   box-shadow: 0 0 18px rgba(139, 108, 255, 0.25);
 }
 
 .world-card.locked {
-  opacity: 0.5;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 
@@ -1704,6 +1768,10 @@ input[type='range'] {
 
 .world-num {
   font-weight: 800;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(139, 108, 255, 0.22);
   color: #e9d5ff;
 }
 
@@ -1721,7 +1789,7 @@ input[type='range'] {
 .world-card-name {
   font-size: 14px;
   font-weight: 700;
-  color: var(--text);
+  color: #ffffff;
 }
 
 .world-card-concept {
@@ -1757,9 +1825,33 @@ input[type='range'] {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(15, 11, 34, 0.5);
   border: 1px solid var(--border);
   font-size: 13px;
+}
+
+.world-band-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.band-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e0f2fe;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.small-pill {
+  font-size: 11px;
+  padding: 2px 9px;
 }
 
 .world-unlock-banner {
@@ -2177,7 +2269,18 @@ input[type='range'] {
 /* ---------------------------------------------------------------- spire pathing & midi choices */
 
 .pill.midi-status {
+  display: inline-block;
+  max-width: 215px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
   transition: background 0.15s, border-color 0.15s;
+}
+
+.pill.midi-status .dot {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 
 .pill.midi-status:hover {
@@ -2914,8 +3017,18 @@ input[type='range'] {
   flex-shrink: 0;
 }
 
-.boss-preview-canvas.mystery {
-  filter: brightness(0) opacity(0.45);
+.boss-mystery-badge {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  background: radial-gradient(circle, rgba(139, 108, 255, 0.2), rgba(15, 11, 34, 0.8));
+  border: 1px solid rgba(139, 108, 255, 0.35);
+  font-size: 26px;
+  font-weight: 800;
+  color: #c4b5fd;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 
 .biome-boss-info {
