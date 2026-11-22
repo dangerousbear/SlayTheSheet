@@ -2040,13 +2040,36 @@ input[type='range'] {
   display: flex;
   justify-content: center;
   padding: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(251, 191, 36, 0.28) transparent;
   background:
     radial-gradient(480px 300px at 50% 0%, rgba(249, 115, 22, 0.12), transparent 70%),
     rgba(10, 8, 24, 0.65);
 }
 
+.dungeon-map-wrap::-webkit-scrollbar {
+  width: 6px;
+}
+
+.dungeon-map-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dungeon-map-wrap::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.28);
+  border-radius: 999px;
+}
+
+.map-stage {
+  position: relative;
+  flex: 0 1 520px;
+  align-self: flex-start;
+  width: min(100%, 520px);
+  margin: 0 auto;
+}
+
 .dungeon-map {
-  width: min(100%, 480px);
+  width: 100%;
   height: auto;
   display: block;
 }
@@ -2489,16 +2512,75 @@ input[type='range'] {
   opacity: 0.92;
 }
 
-.node-idx-badge circle {
-  fill: var(--torch);
-  stroke: #1b1540;
-  stroke-width: 1.5;
+.map-note-tether {
+  stroke: rgba(251, 191, 36, 0.6);
+  stroke-width: 1.8;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
 }
 
-.node-idx-badge text {
-  fill: #fff;
-  font-size: 10px;
-  font-weight: 900;
+.map-note-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.map-note-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(16, 12, 34, 0.9);
+  border: 1.5px solid rgba(251, 191, 36, 0.65);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(251, 191, 36, 0.16);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.map-note-badge.type-elite {
+  border-color: rgba(232, 121, 249, 0.78);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(232, 121, 249, 0.22);
+}
+
+.map-note-badge.type-boss {
+  border-color: rgba(248, 113, 113, 0.85);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(239, 68, 68, 0.26);
+}
+
+.map-note-badge.type-rest {
+  border-color: rgba(251, 146, 60, 0.78);
+}
+
+.map-note-badge.type-shop {
+  border-color: rgba(56, 189, 248, 0.78);
+}
+
+.map-note-badge.type-treasure {
+  border-color: rgba(250, 204, 21, 0.85);
+}
+
+.map-note-badge.type-event {
+  border-color: rgba(96, 165, 250, 0.78);
+}
+
+.map-note-badge:hover,
+.map-note-badge:focus-visible,
+.map-note-badge.is-hovered {
+  transform: translate(-50%, -50%) scale(1.07);
+  border-color: #fde047;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), 0 0 16px rgba(253, 224, 71, 0.34);
+  outline: none;
+  z-index: 3;
+}
+
+.map-mini-staff {
+  display: block;
+  width: clamp(58px, 13.8vw, 72px);
+  max-width: 72px;
+  height: auto;
+  aspect-ratio: 72 / 48;
+  border-radius: 7px;
 }
 
 .dungeon-map.path-focus .map-node:not(.preview):not(.cleared):not(.current) {

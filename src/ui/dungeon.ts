@@ -902,10 +902,11 @@ function renderActiveRun(app: App, run: RunState): void {
   const hero = run.hero;
   const cls = heroClassById(run.classId);
   const availNodes = availableNodes(run);
-  const availMap = new Map(availNodes.map((n, i) => [n.id, i + 1]));
+  const availMap = new Map(availNodes.map((n) => [n.id, n]));
   const hpPct = Math.round((hero.hp / hero.maxHp) * 100);
   const modalOpen = Boolean(run.pendingReward || run.shopStock || run.activeEvent);
   const canDrinkPotion = hero.potions > 0 && hero.hp < hero.maxHp;
+  const defaultHint = modalOpen ? 'Encounter in progress…' : 'Hover a room to preview its path.';
 
   app.screen.innerHTML = `
     <div class="screen-title">
@@ -941,7 +942,7 @@ function renderActiveRun(app: App, run: RunState): void {
 
     <div class="dungeon-spire-layout">
       <section class="card dungeon-map-wrap" data-biome="${biome.id}">
-        ${renderMapSvg(run, availMap)}
+        ${renderMapStage(run, availNodes, !modalOpen)}
       </section>
 
       <aside class="dungeon-side">
@@ -980,7 +981,13 @@ function renderActiveRun(app: App, run: RunState): void {
             <div>
               <h3>Next Room · Play a Note</h3>
               <div class="muted" style="font-size:12px">
-                ${app.midi.connected ? '🎹 MIDI ready — play a note to advance' : '🎹 Connect MIDI, press A–L keys, or click'}
+                ${
+                  availNodes.length > 0
+                    ? app.midi.connected
+                      ? '🎹 Play the note beside any glowing room on the map (or click it).'
+                      : '🎹 Play on MIDI, press A–L keys, or click a note on the map.'
+                    : 'Resolve the current encounter to continue.'
+                }
               </div>
               ${(() => {
                 const combatNode = availNodes.find(
@@ -998,29 +1005,10 @@ function renderActiveRun(app: App, run: RunState): void {
             }
           </div>
 
-          <div class="path-choices">
-            ${
-              availNodes.length > 0
-                ? availNodes
-                    .map((node, i) => {
-                      const info = nodeDetail(run, node);
-                      return `
-                        <button class="path-choice-card type-${node.type}" data-choice-node="${node.id}">
-                          <span class="choice-idx">${i + 1}</span>
-                          <span class="choice-icon">${NODE_ICON[node.type]}</span>
-                          <div class="choice-meta">
-                            <div class="choice-title">${esc(info.title)}</div>
-                            <div class="choice-sub">${esc(info.detail)}</div>
-                          </div>
-                          <canvas class="mini-staff" width="96" height="64" data-mini-staff="node:${node.id}"></canvas>
-                        </button>`;
-                    })
-                    .join('')
-                : '<div class="muted" style="font-size:13px">Resolve the current encounter to continue.</div>'
-            }
-            ${
-              !modalOpen && canDrinkPotion
-                ? `<button class="path-choice-card potion-card" data-choice-potion>
+          ${
+            !modalOpen && canDrinkPotion
+              ? `<div class="path-choices">
+                  <button class="path-choice-card potion-card" data-choice-potion>
                     <span class="choice-idx">🧪</span>
                     <span class="choice-icon">❤️</span>
                     <div class="choice-meta">
@@ -1028,14 +1016,12 @@ function renderActiveRun(app: App, run: RunState): void {
                       <div class="choice-sub">Restore +${POTION_HEAL} HP (${hero.potions} left)</div>
                     </div>
                     <canvas class="mini-staff" width="96" height="64" data-mini-staff="potion"></canvas>
-                  </button>`
-                : ''
-            }
-          </div>
+                  </button>
+                </div>`
+              : ''
+          }
 
-          <div class="midi-feedback muted" data-midi-feedback>
-            ${modalOpen ? 'Encounter in progress…' : 'Hover a path to preview where it leads.'}
-          </div>
+          <div class="midi-feedback muted" data-midi-feedback>${defaultHint}</div>
         </section>
 
         <section class="card spire-legend">
@@ -1109,10 +1095,13 @@ function renderActiveRun(app: App, run: RunState): void {
   }
 
   const svg = app.screen.querySelector<SVGSVGElement>('.dungeon-map');
+  const feedbackEl = app.screen.querySelector<HTMLElement>('[data-midi-feedback]');
   if (svg) {
     const clearPreview = () => {
       svg.classList.remove('path-focus');
       for (const el of svg.querySelectorAll('.preview')) el.classList.remove('preview');
+      for (const b of $$(app.screen, '[data-choice-node]')) b.classList.remove('is-hovered');
+      if (feedbackEl && !feedbackEl.classList.contains('wrong')) feedbackEl.textContent = defaultHint;
     };
     const showPreview = (startId: string) => {
       clearPreview();
@@ -1124,6 +1113,14 @@ function renderActiveRun(app: App, run: RunState): void {
       }
       for (const e of svg.querySelectorAll<SVGPathElement>('.map-edge[data-from]')) {
         if (reach.has(e.dataset.from!) && reach.has(e.dataset.to!)) e.classList.add('preview');
+      }
+      const badge = app.screen.querySelector<HTMLElement>(`[data-choice-node="${startId}"]`);
+      badge?.classList.add('is-hovered');
+      const targetNode = availMap.get(startId) ?? nodeById(run, startId);
+      if (feedbackEl && targetNode) {
+        const info = nodeDetail(run, targetNode);
+        feedbackEl.classList.remove('wrong');
+        feedbackEl.textContent = `${NODE_ICON[targetNode.type]} ${info.title}${info.detail ? ` — ${info.detail}` : ''}`;
       }
     };
 
@@ -1196,22 +1193,175 @@ function renderActiveRun(app: App, run: RunState): void {
     }
     const mapDifficulty = availNodes.length > 0 ? fightDifficulty(run, availNodes[0]) : run.difficulty;
     mountNoteChoices(app, app.screen, mapDifficulty, entries, {
-      defaultHint: 'Hover a path to preview where it leads.',
+      defaultHint,
       seed: run.seed + run.floor * 131 + (run.visitedPath?.length ?? 0) * 17,
     });
   }
 }
 
-function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
-  const width = 460;
-  const rowStep = 62;
-  const padY = 54;
+export interface BadgeRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PlacedMapBadge extends BadgeRect {
+  node: MapNode;
+  cx: number;
+  cy: number;
+  anchorX: number;
+  anchorY: number;
+}
+
+function rectsOverlap(a: BadgeRect, b: BadgeRect, pad = 6): boolean {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+function rectHitsCircle(rect: BadgeRect, cx: number, cy: number, r: number): boolean {
+  const nearestX = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+  const nearestY = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+  const dx = cx - nearestX;
+  const dy = cy - nearestY;
+  return dx * dx + dy * dy < r * r;
+}
+
+function makeBadge(node: MapNode, cx: number, cy: number, rect: BadgeRect): PlacedMapBadge {
+  const anchorX = Math.max(rect.x, Math.min(rect.x + rect.w, cx));
+  const anchorY = Math.max(rect.y, Math.min(rect.y + rect.h, cy));
+  return { node, cx, cy, ...rect, anchorX, anchorY };
+}
+
+/** Places non-overlapping mini-staff prompt boxes beside each available room node. */
+export function layoutMapNoteBadges(
+  availCoords: { node: MapNode; cx: number; cy: number; r: number }[],
+  allCircles: { id: string; cx: number; cy: number; r: number }[],
+  width: number,
+  height: number,
+): PlacedMapBadge[] {
+  const bw = 80;
+  const bh = 56;
+  const margin = 6;
+  const gap = 10;
+  const sorted = [...availCoords].sort((a, b) => a.cx - b.cx);
+  const availIds = new Set(availCoords.map((a) => a.node.id));
+  const clampX = (x: number) => Math.max(margin, Math.min(width - bw - margin, x));
+  const clampY = (y: number) => Math.max(margin, Math.min(height - bh - margin, y));
+  const placed: PlacedMapBadge[] = [];
+  let maxPenalty = 0;
+
+  for (const item of sorted) {
+    const { node, cx, cy, r } = item;
+    const preferLeft = cx > width * 0.62;
+    const preferBelow = node.row === 0;
+    const hOffsets = [0, -24, 24, -48, 48];
+    const sideCandidates: [number, number][] = preferLeft
+      ? [
+          [cx - r - gap - bw, cy - bh / 2],
+          [cx + r + gap, cy - bh / 2],
+        ]
+      : [
+          [cx + r + gap, cy - bh / 2],
+          [cx - r - gap - bw, cy - bh / 2],
+        ];
+    const belowCandidates: [number, number][] = hOffsets.map((dx) => [clampX(cx - bw / 2 + dx), cy + r + gap]);
+    const aboveCandidates: [number, number][] = hOffsets.map((dx) => [clampX(cx - bw / 2 + dx), cy - r - gap - bh]);
+    const rawCandidates: [number, number][] = [
+      ...sideCandidates,
+      ...(preferBelow ? [...belowCandidates, ...aboveCandidates] : [...aboveCandidates, ...belowCandidates]),
+      [clampX(cx + r + 4), clampY(cy + r + 4)],
+      [clampX(cx - r - 4 - bw), clampY(cy + r + 4)],
+      [clampX(cx + r + 4), clampY(cy - r - 4 - bh)],
+      [clampX(cx - r - 4 - bw), clampY(cy - r - 4 - bh)],
+    ];
+
+    let bestRect: BadgeRect = { x: clampX(cx + r + gap), y: clampY(cy - bh / 2), w: bw, h: bh };
+    let bestScore = Infinity;
+    let bestRawPenalty = Infinity;
+
+    for (const [rawX, rawY] of rawCandidates) {
+      if (rawX < margin || rawX + bw > width - margin || rawY < margin || rawY + bh > height - margin) continue;
+      const cand: BadgeRect = { x: rawX, y: rawY, w: bw, h: bh };
+      let penalty = 0;
+      for (const other of placed) {
+        if (rectsOverlap(cand, other, 6)) penalty += 1000;
+      }
+      for (const circle of allCircles) {
+        const hitMargin = availIds.has(circle.id) ? 6 : 4;
+        if (rectHitsCircle(cand, circle.cx, circle.cy, circle.r + hitMargin)) {
+          penalty += availIds.has(circle.id) ? 500 : 60;
+        }
+      }
+      const dist = Math.hypot(rawX + bw / 2 - cx, rawY + bh / 2 - cy);
+      const score = penalty + dist * 0.15;
+      if (score < bestScore) {
+        bestScore = score;
+        bestRawPenalty = penalty;
+        bestRect = cand;
+        if (penalty === 0) break;
+      }
+    }
+
+    maxPenalty = Math.max(maxPenalty, bestRawPenalty);
+    placed.push(makeBadge(node, cx, cy, bestRect));
+  }
+
+  // Fallback for tight 3-4 node clusters: lay badges out along a non-overlapping horizontal band
+  if (maxPenalty >= 500 && sorted.length > 1) {
+    const bandGap = 8;
+    const minTop = Math.min(...sorted.map((a) => a.cy - a.r));
+    const maxBot = Math.max(...sorted.map((a) => a.cy + a.r));
+    const yBelow = maxBot + 12;
+    const yAbove = minTop - 12 - bh;
+    const canBelow = yBelow + bh <= height - margin;
+    const canAbove = yAbove >= margin;
+    const bandY = sorted[0].node.row === 0 && canBelow
+      ? yBelow
+      : canAbove
+        ? yAbove
+        : canBelow
+          ? yBelow
+          : clampY(maxBot + 12);
+
+    const xs = sorted.map((a) => clampX(a.cx - bw / 2));
+    for (let i = 1; i < xs.length; i++) {
+      if (xs[i] < xs[i - 1] + bw + bandGap) {
+        xs[i] = xs[i - 1] + bw + bandGap;
+      }
+    }
+    const maxRight = width - margin - bw;
+    if (xs[xs.length - 1] > maxRight) {
+      xs[xs.length - 1] = maxRight;
+      for (let i = xs.length - 2; i >= 0; i--) {
+        if (xs[i] > xs[i + 1] - bw - bandGap) {
+          xs[i] = Math.max(margin, xs[i + 1] - bw - bandGap);
+        }
+      }
+    }
+    return sorted.map((a, i) => makeBadge(a.node, a.cx, a.cy, { x: xs[i], y: bandY, w: bw, h: bh }));
+  }
+
+  return placed;
+}
+
+function renderMapStage(run: RunState, availNodes: MapNode[], showBadges: boolean): string {
+  const width = 520;
+  const rowStep = 64;
+  const padX = 68;
+  const padTop = 64;
+  const padBottom = 104;
   const rowCount = run.map.rows.length;
-  const height = padY * 2 + Math.max(1, rowCount - 1) * rowStep;
+  const height = padTop + padBottom + Math.max(1, rowCount - 1) * rowStep;
   const boss = runBoss(run);
+  const availIds = new Set(availNodes.map((n) => n.id));
   const coords = (node: MapNode): [number, number] => [
-    46 + node.x * (width - 92),
-    height - padY - node.row * rowStep + (node.yJitter ?? 0) * rowStep,
+    padX + node.x * (width - padX * 2),
+    height - padBottom - node.row * rowStep + (node.yJitter ?? 0) * rowStep,
   ];
 
   const visitedPath = run.visitedPath ?? [];
@@ -1231,7 +1381,7 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
         const isVisited =
           visitedEdges.has(`${node.id}->${target.id}`) ||
           (visitedPath.length === 0 && node.cleared && target.cleared);
-        const isAvailEdge = run.currentNodeId === node.id && availMap.has(target.id);
+        const isAvailEdge = run.currentNodeId === node.id && availIds.has(target.id);
         const cy = (y1 + y2) / 2;
         const cls = ['map-edge', isVisited ? 'visited' : '', isAvailEdge ? 'active' : ''].filter(Boolean).join(' ');
         edges.push(
@@ -1241,13 +1391,17 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
     }
   }
 
+  const allCircles: { id: string; cx: number; cy: number; r: number }[] = [];
+  const availCoords: { node: MapNode; cx: number; cy: number; r: number }[] = [];
   const nodes: string[] = [];
   for (const row of run.map.rows) {
     for (const node of row) {
       const [cx, cy] = coords(node);
-      const availIndex = availMap.get(node.id);
-      const isAvail = availIndex !== undefined;
+      const isAvail = availIds.has(node.id);
       const isCurrent = run.currentNodeId === node.id;
+      const r = node.type === 'boss' ? 24 : 17;
+      allCircles.push({ id: node.id, cx, cy, r });
+      if (isAvail) availCoords.push({ node, cx, cy, r });
       const cls = [
         'map-node',
         `type-${node.type}`,
@@ -1258,7 +1412,6 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
       ]
         .filter(Boolean)
         .join(' ');
-      const r = node.type === 'boss' ? 24 : 17;
       const icon = node.type === 'boss' ? (boss.bossIcon ?? NODE_ICON.boss) : NODE_ICON[node.type];
       const tip =
         node.cleared && node.monsterId
@@ -1271,16 +1424,36 @@ function renderMapSvg(run: RunState, availMap: Map<string, number>): string {
           <circle class="node-bg" r="${r}" />
           <text class="node-icon" text-anchor="middle" dominant-baseline="central" font-size="${node.type === 'boss' ? 22 : 15}">${icon}</text>
           ${node.cleared ? `<text class="node-check" x="${r * 0.68}" y="${-r * 0.68}" text-anchor="middle" dominant-baseline="central">✓</text>` : ''}
-          ${
-            isAvail
-              ? `<g class="node-idx-badge" transform="translate(${-r * 0.72},${-r * 0.72})"><circle r="8.5" /><text text-anchor="middle" dominant-baseline="central">${availIndex}</text></g>`
-              : ''
-          }
         </g>`);
     }
   }
 
-  return `<svg class="dungeon-map" viewBox="0 0 ${width} ${height}" aria-label="Dungeon map">${edges.join('')}${nodes.join('')}</svg>`;
+  const placedBadges = showBadges && availCoords.length > 0
+    ? layoutMapNoteBadges(availCoords, allCircles, width, height)
+    : [];
+  const tethers = placedBadges
+    .map((b) => `<line class="map-note-tether" x1="${b.cx}" y1="${b.cy}" x2="${b.anchorX}" y2="${b.anchorY}" />`)
+    .join('');
+  const badgeHtml = placedBadges
+    .map((b) => {
+      const info = nodeDetail(run, b.node);
+      const leftPct = (((b.x + b.w / 2) / width) * 100).toFixed(2);
+      const topPct = (((b.y + b.h / 2) / height) * 100).toFixed(2);
+      return `
+        <button class="map-note-badge type-${b.node.type}" data-choice-node="${b.node.id}"
+          style="left:${leftPct}%;top:${topPct}%"
+          title="${esc(info.title)} — ${esc(info.detail)}"
+          aria-label="${esc(info.title)}: ${esc(info.detail)}">
+          <canvas class="mini-staff map-mini-staff" width="72" height="48" data-mini-staff="node:${b.node.id}"></canvas>
+        </button>`;
+    })
+    .join('');
+
+  return `
+    <div class="map-stage">
+      <svg class="dungeon-map" viewBox="0 0 ${width} ${height}" aria-label="Dungeon map">${edges.join('')}${tethers}${nodes.join('')}</svg>
+      ${badgeHtml ? `<div class="map-note-layer">${badgeHtml}</div>` : ''}
+    </div>`;
 }
 
 function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
