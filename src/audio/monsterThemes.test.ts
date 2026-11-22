@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { MONSTERS } from '../dungeon/monsters';
-import { keyByName } from '../music/theory';
+import { GameSession } from '../game/session';
+import type { MusicSource } from '../music/generator';
+import { keyByName, spellMidi } from '../music/theory';
+import { computeSyncedCountdown } from '../ui/fight';
 import { AudioEngine } from './audio';
 import { bgmThemeForMonster } from './monsterThemes';
 
 function makeFakeAudioContext() {
   const scheduledFreqs: number[] = [];
   const scheduledWaves: OscillatorType[] = [];
+  const scheduledEvents: { freq: number; wave: OscillatorType; start: number }[] = [];
   let noiseBurstCount = 0;
 
   const makeParam = () => ({
@@ -49,9 +53,10 @@ function makeFakeAudioContext() {
         ...makeNode(),
         type: 'sine' as OscillatorType,
         frequency: {
-          setValueAtTime: (freq: number) => {
+          setValueAtTime: (freq: number, start = 0) => {
             scheduledFreqs.push(freq);
             scheduledWaves.push(osc.type);
+            scheduledEvents.push({ freq, wave: osc.type, start });
           },
           exponentialRampToValueAtTime: () => {},
         },
@@ -74,7 +79,7 @@ function makeFakeAudioContext() {
     }
   }
 
-  return { FakeAudioContext, scheduledFreqs, scheduledWaves, getNoiseCount: () => noiseBurstCount };
+  return { FakeAudioContext, scheduledFreqs, scheduledWaves, scheduledEvents, getNoiseCount: () => noiseBurstCount };
 }
 
 describe('Monster individual music & calming major menu music', () => {
@@ -175,5 +180,100 @@ describe('Monster individual music & calming major menu music', () => {
     } finally {
       (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
     }
+  });
+
+  it('synchronizes fight countdown, BGM beat clock, and sample-accurate metronome clicks', () => {
+    for (const beat of [0.0, 0.2, 1.5, 3.9, 5.8, 7.9]) {
+      const res = computeSyncedCountdown(beat);
+      expect(res.targetDownbeat % 4).toBe(0);
+      expect(res.targetDownbeat - beat).toBeGreaterThanOrEqual(3.2);
+      expect(res.targetDownbeat - beat).toBeLessThan(7.2);
+      expect(res.startBeat).toBeCloseTo(beat - res.targetDownbeat, 6);
+      expect(res.countInStartBeat).toBeGreaterThanOrEqual(res.targetDownbeat - 4);
+      expect(res.countInStartBeat).toBeLessThanOrEqual(res.targetDownbeat - 3);
+      expect(Number.isInteger(res.countInStartBeat)).toBe(true);
+    }
+
+    const fake = makeFakeAudioContext();
+    const origAudioCtx = (globalThis as { AudioContext?: unknown }).AudioContext;
+    (globalThis as { AudioContext?: unknown }).AudioContext = fake.FakeAudioContext;
+
+    try {
+      const audio = new AudioEngine();
+      // 120 BPM -> 1 quarter beat = 0.5s, 1 8th-note step = 0.25s
+      audio.startBgm({ key: keyByName('C'), bpm: 120, style: 'battle' });
+      const initialBeat = audio.bgmBeat;
+      expect(initialBeat).not.toBeNull();
+      expect(initialBeat!).toBeGreaterThanOrEqual(0);
+
+      // Simulate BGM at step 2 (currentTime = 0.05 -> step 0..1 already past 0.05..0.55)
+      // Enable BGM metronome from step 2..8 (clicks at steps 2, 4, 6, 8)
+      const countBefore = fake.scheduledEvents.length;
+      audio.setBgmMetronome({ startStep: 2, fightStartStep: 8, keepAfterCountIn: false });
+      const internal = audio as unknown as {
+        bgmStep: number;
+        bgmNextTime: number;
+        bgmOptions: NonNullable<AudioEngine['bgmState']>;
+        scheduleBgmStep: (step: number, when: number, stepDur: number, opts: unknown) => void;
+      };
+      // Catch-up for already-scheduled steps >= 2 (< bgmStep) should have scheduled click(s), then schedule further steps through step 12
+      while (internal.bgmStep <= 12) {
+        internal.scheduleBgmStep(internal.bgmStep, internal.bgmNextTime, 0.25, internal.bgmOptions);
+        internal.bgmNextTime += 0.25;
+        internal.bgmStep++;
+      }
+
+      const clicks = fake.scheduledEvents
+        .slice(countBefore)
+        .filter((e) => e.wave === 'square' && (e.freq === 1760 || e.freq === 1175));
+      // Steps 2 (1175), 4 (1175), 6 (1175), 8 (1760 accent on FIGHT!), and 0 after fightStartStep (keepAfterCountIn=false)
+      expect(clicks.map((c) => c.freq)).toEqual([1175, 1175, 1175, 1760]);
+
+      // Toggle keepAfterCountIn -> true while advancing steps 14..16 triggers beat 2 (step 16 -> 1760 accent)
+      const countAfter = fake.scheduledEvents.length;
+      audio.updateBgmMetronome(true);
+      for (let s = 13; s <= 16; s++) {
+        internal.scheduleBgmStep(s, 0.05 + s * 0.25, 0.25, internal.bgmOptions);
+      }
+      const resumedClicks = fake.scheduledEvents
+        .slice(countAfter)
+        .filter((e) => e.wave === 'square' && (e.freq === 1760 || e.freq === 1175));
+      expect(resumedClicks.map((c) => c.freq)).toEqual([1175, 1760]);
+
+      audio.stopBgm();
+    } finally {
+      (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;
+    }
+
+    // Verify GameSession.alignBeat + updateToBeat emit ticks in lockstep
+    const dummySource: MusicSource = {
+      key: keyByName('C'),
+      clefs: ['treble'],
+      generateBars: () => [
+        { id: 1, beat: 0, duration: 4, notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }] },
+      ],
+    };
+    const session = new GameSession(
+      {
+        mode: 'tempo',
+        bpm: 120,
+        bars: null,
+        useHealth: false,
+        tempoRamp: false,
+        acceptAnyOctave: false,
+        leadInBeats: 4,
+        timingLeniency: 1,
+      },
+      dummySource,
+    );
+    const ticks: number[] = [];
+    session.on((ev) => {
+      if (ev.type === 'tick') ticks.push(ev.beat);
+    });
+    session.alignBeat(-4.3);
+    for (const b of [-4.1, -4.0, -3.5, -3.0, -2.0, -1.0, 0.0, 1.0]) {
+      session.updateToBeat(b, 50);
+    }
+    expect(ticks).toEqual([-4, -3, -2, -1, 0, 1]);
   });
 });

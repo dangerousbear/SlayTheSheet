@@ -193,8 +193,42 @@ export class GameSession {
     return (this.beat - state.event.beat) * this.msPerBeat;
   }
 
+  /** Snaps the beat cursor (used to synchronize countdown start with external audio bar phase). */
+  alignBeat(beat: number): void {
+    this.beat = beat;
+    this.lastTick = Math.floor(beat - 1e-6);
+  }
+
   update(dtMs: number): void {
     if (this.finished) return;
+    const dt = this.advanceClock(dtMs);
+    if (this.config.mode === 'tempo') {
+      this.beat += dt / this.msPerBeat;
+      this.processTempoProgress();
+    } else {
+      this.updateWait(dt);
+    }
+    if (this.finished) return;
+    this.ensureLookahead();
+    this.checkFinished();
+  }
+
+  /** Advances the session clock while locking beat progression monotonically to an external clock. */
+  updateToBeat(targetBeat: number, dtMs: number): void {
+    if (this.finished) return;
+    const dt = this.advanceClock(dtMs);
+    if (this.config.mode === 'tempo') {
+      this.beat = Math.max(this.beat, targetBeat);
+      this.processTempoProgress();
+    } else {
+      this.updateWait(dt);
+    }
+    if (this.finished) return;
+    this.ensureLookahead();
+    this.checkFinished();
+  }
+
+  private advanceClock(dtMs: number): number {
     // Clamp so a background tab doesn't skip a whole bar in one frame.
     const dt = Math.min(Math.max(dtMs, 0), 100);
     this.timeMs += dt;
@@ -205,11 +239,7 @@ export class GameSession {
         this.emit({ type: 'flowEnd' });
       }
     }
-    if (this.config.mode === 'tempo') this.updateTempo(dt);
-    else this.updateWait(dt);
-    if (this.finished) return;
-    this.ensureLookahead();
-    this.checkFinished();
+    return dt;
   }
 
   noteOn(midi: number): void {
@@ -247,8 +277,7 @@ export class GameSession {
     if (this.beat >= goal && this.targetArrivedMs === null) this.targetArrivedMs = this.timeMs;
   }
 
-  private updateTempo(dt: number): void {
-    this.beat += dt / this.msPerBeat;
+  private processTempoProgress(): void {
     const whole = Math.floor(this.beat);
     while (this.lastTick < whole) {
       this.lastTick++;

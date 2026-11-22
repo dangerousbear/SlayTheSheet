@@ -63,6 +63,23 @@ function fightLayoutMetrics(showPiano: boolean): {
   };
 }
 
+/**
+ * Computes countdown bounds anchored to the next Bar 1 downbeat (`targetDownbeat % 4 === 0`)
+ * at least 3.2 beats ahead so the count-in and sheet music stay locked to the BGM bar grid.
+ */
+export function computeSyncedCountdown(bgmBeat: number): {
+  targetDownbeat: number;
+  startBeat: number;
+  countInStartBeat: number;
+} {
+  const targetDownbeat = Math.ceil((bgmBeat + 3.2) / 4) * 4;
+  return {
+    targetDownbeat,
+    startBeat: bgmBeat - targetDownbeat,
+    countInStartBeat: Math.max(targetDownbeat - 4, Math.ceil(bgmBeat)),
+  };
+}
+
 export class FightController {
   readonly session!: GameSession;
   private readonly combat!: Combat;
@@ -95,6 +112,7 @@ export class FightController {
   private readyWrongTimer = 0;
   private readyLabelsShown = false;
   private lastCastEventId = 0;
+  private bgmBeatOrigin: number | null = null;
   private phase: 'staging' | 'countdown' | 'active' = 'staging';
   private paused = false;
   private lastMultiplier = 1;
@@ -320,6 +338,7 @@ export class FightController {
       (e.currentTarget as HTMLElement).blur();
       app.profile.settings.metronome = !app.profile.settings.metronome;
       metroBtn.textContent = app.profile.settings.metronome ? '⏱️' : '🔕';
+      app.audio.updateBgmMetronome(app.profile.settings.metronome);
       app.save();
     });
     const bgmBtn = $(root, '[data-bgm-toggle]');
@@ -479,6 +498,22 @@ export class FightController {
     this.renderOpts.fogNotes = false;
     this.el.stagingPrompt.classList.add('hidden');
     this.el.countdownDigit.classList.remove('hidden');
+
+    const bgmBeat = this.app.audio.bgmBeat;
+    if (bgmBeat !== null) {
+      const { targetDownbeat, startBeat, countInStartBeat } = computeSyncedCountdown(bgmBeat);
+      this.bgmBeatOrigin = targetDownbeat;
+      this.session.alignBeat(startBeat);
+      this.app.audio.setBgmMetronome({
+        startStep: countInStartBeat * 2,
+        fightStartStep: targetDownbeat * 2,
+        keepAfterCountIn: this.app.profile.settings.metronome,
+      });
+      this.el.countdownDigit.innerHTML =
+        startBeat < -4 ? '<span class="fight-pickup">GET READY</span>' : `<span>${Math.ceil(-startBeat)}</span>`;
+    } else {
+      this.bgmBeatOrigin = null;
+    }
   }
 
   private readonly frame = (now: number): void => {
@@ -489,7 +524,12 @@ export class FightController {
       if (this.phase === 'staging') {
         this.readyGate.advance(dt);
       } else {
-        this.session.update(dt);
+        const bgmBeat = this.bgmBeatOrigin !== null ? this.app.audio.bgmBeat : null;
+        if (bgmBeat !== null && this.bgmBeatOrigin !== null) {
+          this.session.updateToBeat(bgmBeat - this.bgmBeatOrigin, dt);
+        } else {
+          this.session.update(dt);
+        }
         if (this.session.beat >= 0) {
           this.phase = 'active';
           this.combat.update(dt);
@@ -523,17 +563,20 @@ export class FightController {
     const stats = this.app.profile.noteStats;
     switch (event.type) {
       case 'tick':
-        if (event.beat < 0) {
+        if (event.beat < -4) {
+          this.el.countdown.classList.remove('hidden');
+          this.el.countdownDigit.innerHTML = '<span class="fight-pickup">GET READY</span>';
+        } else if (event.beat < 0) {
           this.el.countdown.classList.remove('hidden');
           this.el.countdownDigit.innerHTML = `<span>${-event.beat}</span>`;
-          audio.click(event.beat === -4);
+          if (this.bgmBeatOrigin === null) audio.click(event.beat === -4);
         } else if (event.beat === 0) {
           this.el.countdown.classList.remove('hidden');
           this.el.countdownDigit.innerHTML = '<span class="fight-go">⚔️ FIGHT!</span>';
-          audio.click(true);
+          if (this.bgmBeatOrigin === null) audio.click(true);
           clearTimeout(this.countdownTimer);
           this.countdownTimer = window.setTimeout(() => this.el.countdown.classList.add('hidden'), 450);
-        } else if (this.app.profile.settings.metronome) {
+        } else if (this.bgmBeatOrigin === null && this.app.profile.settings.metronome) {
           audio.click(event.beat % 4 === 0);
         }
         break;

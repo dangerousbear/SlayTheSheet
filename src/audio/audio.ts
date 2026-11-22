@@ -37,6 +37,15 @@ export interface BgmOptions {
   theme?: BgmTheme;
 }
 
+export interface BgmMetronomeConfig {
+  /** 8th-note BGM step where count-in clicks start (inclusive). */
+  startStep: number;
+  /** 8th-note BGM step where beat 0 (FIGHT!) lands. */
+  fightStartStep: number;
+  /** Whether beat clicks continue after fightStartStep during combat. */
+  keepAfterCountIn: boolean;
+}
+
 type ActiveBgmOptions = Required<Omit<BgmOptions, 'theme'>> & { theme?: BgmTheme };
 
 interface Voice {
@@ -90,6 +99,8 @@ export class AudioEngine {
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private bgmNextTime = 0;
+  private bgmStepDur = 0.25;
+  private bgmMetronome: BgmMetronomeConfig | null = null;
 
   get bgmState(): (ActiveBgmOptions & { paused: boolean }) | null {
     return this.bgmOptions ? { ...this.bgmOptions, paused: this.bgmPaused } : null;
@@ -97,6 +108,13 @@ export class AudioEngine {
 
   get bgmStepCount(): number {
     return this.bgmStep;
+  }
+
+  /** Current continuous BGM position in quarter-note beats, or null when BGM is inactive/paused. */
+  get bgmBeat(): number | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmOptions || this.bgmPaused || ctx.state !== 'running') return null;
+    return Math.max(0, (this.bgmStep - (this.bgmNextTime - ctx.currentTime) / this.bgmStepDur) / 2);
   }
 
   /** Must be called from a user gesture (click / key press) to satisfy autoplay rules. */
@@ -152,8 +170,36 @@ export class AudioEngine {
       return;
     }
     this.bgmStep = 0;
+    this.bgmStepDur = 60 / next.bpm / 2;
+    this.bgmMetronome = null;
     this.syncBgmBus();
     this.ensureBgmLoop();
+  }
+
+  setBgmMetronome(config: BgmMetronomeConfig | null): void {
+    this.bgmMetronome = config ? { ...config } : null;
+    const ctx = this.ctx;
+    if (!config || !ctx || !this.bgmOptions || this.bgmPaused || ctx.state !== 'running') return;
+    const minStep = Math.max(0, config.startStep);
+    for (let s = minStep; s < this.bgmStep; s++) {
+      if (s % 2 !== 0) continue;
+      if (!this.shouldClickBgmStep(s, config)) continue;
+      const when = this.bgmNextTime - (this.bgmStep - s) * this.bgmStepDur;
+      if (when > ctx.currentTime + 0.005) {
+        this.click(s % 8 === 0, when);
+      }
+    }
+  }
+
+  updateBgmMetronome(keepAfterCountIn: boolean): void {
+    if (this.bgmMetronome) {
+      this.bgmMetronome.keepAfterCountIn = keepAfterCountIn;
+    }
+  }
+
+  private shouldClickBgmStep(step: number, cfg: BgmMetronomeConfig): boolean {
+    if (step % 2 !== 0 || step < cfg.startStep) return false;
+    return step <= cfg.fightStartStep || cfg.keepAfterCountIn;
   }
 
   updateBgm(patch: Partial<BgmOptions>): void {
@@ -187,6 +233,7 @@ export class AudioEngine {
     this.bgmOptions = null;
     this.bgmPaused = false;
     this.bgmStep = 0;
+    this.bgmMetronome = null;
     this.syncBgmBus();
   }
 
@@ -224,6 +271,7 @@ export class AudioEngine {
     }
     while (this.bgmNextTime < horizon) {
       const stepDur = 60 / opts.bpm / 2; // 8th-note steps
+      this.bgmStepDur = stepDur;
       this.scheduleBgmStep(this.bgmStep, this.bgmNextTime, stepDur, opts);
       this.bgmNextTime += stepDur;
       this.bgmStep++;
@@ -231,6 +279,9 @@ export class AudioEngine {
   }
 
   private scheduleBgmStep(step: number, when: number, stepDur: number, opts: ActiveBgmOptions): void {
+    if (this.bgmMetronome && this.shouldClickBgmStep(step, this.bgmMetronome)) {
+      this.click(step % 8 === 0, when);
+    }
     if (opts.theme) {
       this.scheduleThemedBgmStep(step, when, stepDur, opts, opts.theme);
       return;
@@ -631,7 +682,12 @@ export class AudioEngine {
     return ctx ? ctx.currentTime : null;
   }
 
-  click(accent: boolean): void {
+  click(accent: boolean, when?: number): void {
+    if (when !== undefined) {
+      if (!this.sfxEnabled || !this.ctx || !this.master) return;
+      this.tone(accent ? 1760 : 1175, when, 0.05, accent ? 0.28 : 0.16, 'square');
+      return;
+    }
     const now = this.sfx();
     if (now === null) return;
     this.tone(accent ? 1760 : 1175, now, 0.05, accent ? 0.28 : 0.16, 'square');
