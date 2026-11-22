@@ -31,10 +31,13 @@ export interface NoteEvent {
   readonly notes: StaffNote[];
 }
 
+export type PerformanceOutcome = 'perfect' | 'great' | 'good' | 'wrong' | 'miss';
+
 export interface MusicSource {
   readonly key: KeySignature;
   readonly clefs: readonly Clef[];
   generateBars(count: number): NoteEvent[];
+  recordPerformance?(outcome: PerformanceOutcome): void;
 }
 
 export const BEATS_PER_BAR = 4;
@@ -67,6 +70,14 @@ const RHYTHM_PATTERNS: RhythmPattern[] = [
 /** Relative likelihood of melodic intervals (index = letter steps). Steps dominate, like real melodies. */
 const INTERVAL_WEIGHTS = [0.3, 3, 2.2, 1.4, 1.1, 0.9, 0.8, 0.8, 0.6, 0.5];
 
+const ADAPTATION_DELTAS: Record<PerformanceOutcome, number> = {
+  perfect: 0.06,
+  great: 0.02,
+  good: -0.04,
+  wrong: -0.16,
+  miss: -0.24,
+};
+
 /** Returns 0 (mastered) to 1 (needs practice) for a MIDI note; used to bias note choice. */
 export type WeaknessFn = (midi: number) => number;
 
@@ -75,6 +86,7 @@ export class MusicGenerator implements MusicSource {
   readonly clefs: readonly Clef[];
   private beat = 0;
   private nextId = 1;
+  private adaptation = 0;
   private readonly last: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly prev: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly dir: Record<Clef, 1 | -1> = { treble: 1, bass: -1 };
@@ -94,6 +106,45 @@ export class MusicGenerator implements MusicSource {
     this.clefs = settings.clefMode === 'grand' ? ['treble', 'bass'] : [settings.clefMode];
   }
 
+  get adaptationLevel(): number {
+    return this.adaptation;
+  }
+
+  /** Adjusts upcoming generated bars based on recent hits, mistakes, and misses. */
+  recordPerformance(outcome: PerformanceOutcome): void {
+    this.adaptation = Math.max(-1, Math.min(1, this.adaptation + ADAPTATION_DELTAS[outcome]));
+  }
+
+  private scaledChance(base: number, minMult: number, downSlope: number, upSlope: number, cap: number): number {
+    if (base <= 0) return 0;
+    const mult =
+      this.adaptation < 0
+        ? Math.max(minMult, 1 + downSlope * this.adaptation)
+        : 1 + upSlope * this.adaptation;
+    return Math.min(cap, base * mult);
+  }
+
+  private effectiveMaxLeap(): number {
+    const delta = this.adaptation < 0 ? -Math.round(-this.adaptation * 2) : Math.round(this.adaptation);
+    return Math.max(1, Math.min(9, this.settings.maxLeap + delta));
+  }
+
+  private effectiveChordChance(): number {
+    return this.scaledChance(this.settings.chordChance, 0.25, 0.7, 0.3, 0.75);
+  }
+
+  private effectiveHandsTogether(): number {
+    return this.scaledChance(this.settings.handsTogether, 0.2, 0.65, 0.25, 0.85);
+  }
+
+  private effectiveAccidentalChance(): number {
+    return this.scaledChance(this.settings.accidentalChance, 0.2, 0.65, 0.25, 0.45);
+  }
+
+  private effectiveGraceChance(): number {
+    return this.scaledChance(this.settings.graceChance ?? 0, 0.15, 0.8, 0.25, 0.5);
+  }
+
   generateBars(count: number): NoteEvent[] {
     const events: NoteEvent[] = [];
     for (let i = 0; i < count; i++) events.push(...this.generateBar());
@@ -103,9 +154,10 @@ export class MusicGenerator implements MusicSource {
   private generateBar(): NoteEvent[] {
     const events: NoteEvent[] = [];
     let beat = this.beat;
+    const graceChance = this.effectiveGraceChance();
     for (const duration of this.pickPattern()) {
       const notes = this.generateNotes();
-      if (beat > this.beat && duration >= 1 && this.rng.chance(this.settings.graceChance ?? 0)) {
+      if (beat > this.beat && duration >= 1 && this.rng.chance(graceChance)) {
         const graceNote = this.makeGraceNote(notes);
         if (graceNote) {
           events.push({
@@ -129,9 +181,18 @@ export class MusicGenerator implements MusicSource {
     const level = this.settings.rhythm;
     const style = this.settings.rhythmStyle ?? 'balanced';
     const allowed = RHYTHM_PATTERNS.filter((p) => p.level <= level);
-    // Favor the newest rhythms a little and bias toward the encounter's rhythmic character.
+    const adapt = this.adaptation;
+    // Favor the newest rhythms a little, bias toward encounter style, and breathe when struggling.
     const weights = allowed.map((p) => {
       let w = p.weight * (p.level === level && level > 0 ? 1.6 : 1);
+      if (adapt < 0) {
+        const ease = -adapt;
+        if (p.level <= 1) w *= 1 + 1.8 * ease;
+        else w *= Math.max(0.2, 1 - 0.7 * ease);
+      } else if (adapt > 0) {
+        if (level > 0 && p.level === level) w *= 1 + 0.5 * adapt;
+        else if (p.level === 0) w *= Math.max(0.5, 1 - 0.35 * adapt);
+      }
       if (style === 'heavy') {
         if (p.durations.some((d) => d >= 2)) w *= 2.4;
         if (p.durations.filter((d) => d === 0.5).length >= 4) w *= 0.5;
@@ -149,7 +210,7 @@ export class MusicGenerator implements MusicSource {
 
   private chooseHands(): Clef[] {
     if (this.clefs.length === 1) return [this.clefs[0]];
-    if (this.rng.chance(this.settings.handsTogether)) return ['treble', 'bass'];
+    if (this.rng.chance(this.effectiveHandsTogether())) return ['treble', 'bass'];
     const bias = this.settings.handBias ?? 'balanced';
     if (bias === 'treble') return [this.rng.chance(0.8) ? 'treble' : 'bass'];
     if (bias === 'bass') return [this.rng.chance(0.8) ? 'bass' : 'treble'];
@@ -262,13 +323,14 @@ export class MusicGenerator implements MusicSource {
   }
 
   private shouldPlayChord(): boolean {
-    return this.settings.maxChordSize > 1 && this.rng.chance(this.settings.chordChance);
+    return this.settings.maxChordSize > 1 && this.rng.chance(this.effectiveChordChance());
   }
 
   private styleWeight(clef: Clef, index: number, lo: number, hi: number): number {
     const style = this.settings.melodicStyle ?? 'free';
     if (style === 'free') return 1;
 
+    const maxLeap = this.effectiveMaxLeap();
     const last = this.last[clef];
     const prev = this.prev[clef];
     const anchor = this.anchor[clef];
@@ -283,7 +345,7 @@ export class MusicGenerator implements MusicSource {
       }
       if (anchor !== null && index === anchor) mult *= 2.2;
     } else if (style === 'trill') {
-      if (prev !== null && last !== null && Math.abs(last - prev) === 1 && Math.abs(prev - last) <= this.settings.maxLeap) {
+      if (prev !== null && last !== null && Math.abs(last - prev) === 1 && Math.abs(prev - last) <= maxLeap) {
         if (index === prev) mult *= this.trillCount[clef] < 4 ? 7.5 : 0.3;
         else if (interval === 1) mult *= 2.2;
       } else if (last !== null) {
@@ -297,7 +359,7 @@ export class MusicGenerator implements MusicSource {
     } else if (style === 'arpeggio') {
       if (last !== null) {
         if (interval === 2) mult *= 4.2;
-        else if (interval === 4 && this.settings.maxLeap >= 4) mult *= 2.2;
+        else if (interval === 4 && maxLeap >= 4) mult *= 2.2;
         else if (interval === 1) mult *= 0.65;
         else if (interval === 0) mult *= 0.25;
         if (index !== last && (index > last ? 1 : -1) === this.dir[clef]) {
@@ -316,7 +378,7 @@ export class MusicGenerator implements MusicSource {
     } else if (style === 'pendulum') {
       if (anchor !== null && last !== null) {
         if (last === anchor) {
-          if (interval >= 2 && interval <= Math.min(4, this.settings.maxLeap)) mult *= 3.6;
+          if (interval >= 2 && interval <= Math.min(4, maxLeap)) mult *= 3.6;
           else if (interval === 0) mult *= 0.25;
         } else {
           if (index === anchor) mult *= 6.0;
@@ -326,7 +388,7 @@ export class MusicGenerator implements MusicSource {
     } else if (style === 'stomp') {
       if (last !== null) {
         if (interval === 3 || interval === 4) mult *= 3.0;
-        else if (this.settings.maxLeap < 3 && interval === 2) mult *= 2.4;
+        else if (maxLeap < 3 && interval === 2) mult *= 2.4;
         else if (interval === 0) mult *= 1.8;
         else if (interval === 1) mult *= 0.7;
       }
@@ -345,8 +407,9 @@ export class MusicGenerator implements MusicSource {
     const last = this.last[clef];
     const center = (lo + hi) / 2;
     const halfSpan = Math.max(1, (hi - lo) / 2);
+    const maxLeap = this.effectiveMaxLeap();
     // Harder settings flatten the interval curve so leaps appear more often.
-    const leapiness = Math.min(0.6, Math.max(0, (this.settings.maxLeap - 3) / 8));
+    const leapiness = Math.min(0.6, Math.max(0, (maxLeap - 3) / 8));
     const candidates: number[] = [];
     const weights: number[] = [];
     for (let index = lo; index <= hi; index++) {
@@ -355,7 +418,7 @@ export class MusicGenerator implements MusicSource {
       let weight = 1;
       if (last !== null) {
         const interval = Math.abs(index - last);
-        if (interval > this.settings.maxLeap) continue;
+        if (interval > maxLeap) continue;
         weight = Math.pow(INTERVAL_WEIGHTS[Math.min(interval, INTERVAL_WEIGHTS.length - 1)], 1 - leapiness);
       }
       const edge = Math.abs(index - center) / halfSpan;
@@ -395,7 +458,7 @@ export class MusicGenerator implements MusicSource {
     for (const dir of [preferDir, -preferDir]) {
       const base = pitchInKey(this.key, anchorDiatonic + dir);
       let pitch: Pitch = base;
-      if (dir === -1 && this.settings.accidentalChance > 0.05 && this.rng.chance(0.35)) {
+      if (dir === -1 && this.effectiveAccidentalChance() > 0.05 && this.rng.chance(0.35)) {
         const raised: Alter = Math.min(1, base.alter + 1) as Alter;
         if (raised !== base.alter && !isRareSpelling(base.step, raised)) {
           const chromaticPitch: Pitch = { ...base, alter: raised };
@@ -414,7 +477,7 @@ export class MusicGenerator implements MusicSource {
   }
 
   private chromaticAlter(index: number): Alter | null {
-    if (!this.rng.chance(this.settings.accidentalChance)) return null;
+    if (!this.rng.chance(this.effectiveAccidentalChance())) return null;
     const [minMidi, maxMidi] = this.midiBounds;
     const step = pitchFromDiatonic(index).step;
     const inKey = keyAlter(this.key, step);

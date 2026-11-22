@@ -70,7 +70,7 @@ export const FLOW_SCORE_FACTOR = 2;
 export const MAX_MULTIPLIER = 8;
 const MAX_BPM = 220;
 const TEMPO_STEP = 4;
-const LOOKAHEAD_BEATS = 24;
+const LOOKAHEAD_BEATS = 16;
 const BASE_POINTS: Record<HitJudgment, number> = { perfect: 100, great: 70, good: 40 };
 const FLOW_GAIN: Record<HitJudgment, number> = { perfect: 7, great: 5, good: 2 };
 const COMBO_MILESTONES = [10, 25, 50, 75, 100, 150, 200, 300, 400, 500];
@@ -410,6 +410,7 @@ export class GameSession {
       if (this.flow >= FLOW_MAX) this.emit({ type: 'flowReady' });
     }
     this.advancePending();
+    this.source.recordPerformance?.(judgment);
     this.emit({ type: 'hit', state, judgment, points });
     if (COMBO_MILESTONES.includes(this.combo)) this.emit({ type: 'combo', combo: this.combo });
   }
@@ -424,6 +425,7 @@ export class GameSession {
     if (!this.flowActive) this.flow = Math.max(0, this.flow - 15);
     this.damage(MISS_DAMAGE);
     this.advancePending();
+    if (!state.event.grace) this.source.recordPerformance?.('miss');
     this.emit({ type: 'miss', state });
     this.checkFailed();
   }
@@ -437,6 +439,7 @@ export class GameSession {
     this.combo = 0;
     if (!this.flowActive) this.flow = Math.max(0, this.flow - 10);
     this.damage(WRONG_DAMAGE);
+    this.source.recordPerformance?.('wrong');
     this.emit({ type: 'wrong', midi, target });
     this.checkFailed();
   }
@@ -464,7 +467,7 @@ export class GameSession {
   private ensureLookahead(): void {
     const limit = this.config.bars;
     while ((limit === null || this.generatedBars < limit) && this.generatedBars * BEATS_PER_BAR < this.beat + LOOKAHEAD_BEATS) {
-      const count = limit === null ? 2 : Math.min(2, limit - this.generatedBars);
+      const count = limit === null ? 1 : Math.min(1, limit - this.generatedBars);
       for (const event of this.source.generateBars(count)) this.events.push(createEventState(event));
       this.generatedBars += count;
     }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { GameSession } from '../game/session';
 import { type DifficultySettings, cloneSettings, presetById } from './difficulty';
-import { BEATS_PER_BAR, MusicGenerator, type NoteEvent } from './generator';
+import { BEATS_PER_BAR, MusicGenerator, type MusicSource, type NoteEvent, type PerformanceOutcome } from './generator';
 import { createRng } from './rng';
-import { d, diatonicIndex, keyAlter, keyByName, parsePitch, pitchToMidi } from './theory';
+import { d, diatonicIndex, keyAlter, keyByName, parsePitch, pitchToMidi, spellMidi } from './theory';
 
 function generate(settings: DifficultySettings, bars: number, seed = 1, weakness?: (midi: number) => number) {
   const generator = new MusicGenerator(settings, createRng(seed), weakness);
@@ -264,5 +265,119 @@ describe('Monster melodic, accidental, and chord personalities', () => {
         prevIdx = idx;
       }
     }
+  });
+
+  it('adapts bar difficulty smoothly to hits, wrong notes, and misses within configured bounds', () => {
+    const gen = new MusicGenerator(presetById('medium').settings, createRng(10));
+    expect(gen.adaptationLevel).toBe(0);
+
+    // Misses ease more quickly than single perfect hits escalate, and clamp to [-1, 1]
+    gen.recordPerformance('miss');
+    expect(gen.adaptationLevel).toBeCloseTo(-0.24, 6);
+    gen.recordPerformance('perfect');
+    expect(gen.adaptationLevel).toBeCloseTo(-0.18, 6);
+    for (let i = 0; i < 10; i++) gen.recordPerformance('miss');
+    expect(gen.adaptationLevel).toBe(-1);
+    for (let i = 0; i < 40; i++) gen.recordPerformance('perfect');
+    expect(gen.adaptationLevel).toBe(1);
+
+    // Compare struggling (-1) vs thriving (+1) output on rich Grand Staff settings
+    const rich = settingsWith({
+      clefMode: 'grand',
+      rhythm: 2,
+      maxLeap: 5,
+      chordChance: 0.45,
+      maxChordSize: 3,
+      handsTogether: 0.45,
+      accidentalChance: 0.25,
+    });
+    const measureStats = (events: NoteEvent[]) => {
+      const regular = events.filter((e) => !e.grace);
+      const eighths = regular.filter((e) => e.duration <= 0.5).length;
+      const chords = regular.filter((e) => e.notes.length > 1).length;
+      const bothHands = regular.filter(
+        (e) => new Set(e.notes.map((n) => n.clef)).size > 1,
+      ).length;
+      const accidentals = regular.flatMap((e) => e.notes).filter((n) => n.accidental !== null).length;
+      const trebleIndices = regular
+        .map((e) => e.notes.find((n) => n.clef === 'treble'))
+        .filter((n): n is NonNullable<typeof n> => Boolean(n))
+        .map((n) => diatonicIndex(n.pitch));
+      let leapSum = 0;
+      for (let i = 1; i < trebleIndices.length; i++) leapSum += Math.abs(trebleIndices[i] - trebleIndices[i - 1]);
+      return { eighths, chords, bothHands, accidentals, leapSum };
+    };
+
+    const easedGen = new MusicGenerator(rich, createRng(99));
+    for (let i = 0; i < 8; i++) easedGen.recordPerformance('miss');
+    const easedStats = measureStats(easedGen.generateBars(60));
+
+    const pushedGen = new MusicGenerator(rich, createRng(99));
+    for (let i = 0; i < 20; i++) pushedGen.recordPerformance('perfect');
+    const pushedStats = measureStats(pushedGen.generateBars(60));
+
+    expect(easedStats.eighths).toBeLessThan(pushedStats.eighths);
+    expect(easedStats.chords).toBeLessThan(pushedStats.chords);
+    expect(easedStats.bothHands).toBeLessThan(pushedStats.bothHands);
+    expect(easedStats.accidentals).toBeLessThan(pushedStats.accidentals);
+    expect(easedStats.leapSum).toBeLessThan(pushedStats.leapSum);
+
+    // Zero-configured features (chordChance = 0, handsTogether = 0, accidentalChance = 0) never turn on even at +1
+    const strict = settingsWith({
+      clefMode: 'grand',
+      chordChance: 0,
+      maxChordSize: 1,
+      handsTogether: 0,
+      accidentalChance: 0,
+      graceChance: 0,
+    });
+    const strictGen = new MusicGenerator(strict, createRng(55));
+    for (let i = 0; i < 25; i++) strictGen.recordPerformance('perfect');
+    for (const ev of strictGen.generateBars(32)) {
+      expect(ev.grace).toBeFalsy();
+      expect(ev.notes).toHaveLength(1);
+      expect(ev.notes[0].accidental).toBeNull();
+    }
+
+    // GameSession forwards hit, wrong, and miss events to source.recordPerformance
+    const logged: PerformanceOutcome[] = [];
+    let barBeat = 0;
+    const spySource: MusicSource = {
+      key: keyByName('C'),
+      clefs: ['treble'],
+      generateBars: (count) => {
+        const out: NoteEvent[] = [];
+        for (let b = 0; b < count; b++) {
+          for (let i = 0; i < 4; i++) {
+            out.push({
+              id: barBeat + i + 1,
+              beat: barBeat + i,
+              duration: 1,
+              notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }],
+            });
+          }
+          barBeat += 4;
+        }
+        return out;
+      },
+      recordPerformance: (outcome) => logged.push(outcome),
+    };
+    const session = new GameSession(
+      {
+        mode: 'tempo',
+        bpm: 120,
+        bars: null,
+        useHealth: false,
+        tempoRamp: false,
+        acceptAnyOctave: false,
+        leadInBeats: 0,
+        timingLeniency: 1,
+      },
+      spySource,
+    );
+    session.noteOn(60); // wrong
+    session.noteOn(64); // hit -> perfect at t=0
+    for (let t = 0; t < 8; t++) session.update(100); // skips past beat 1 note (690ms) at 500ms/beat -> 1 miss
+    expect(logged).toEqual(['wrong', 'perfect', 'miss']);
   });
 });
