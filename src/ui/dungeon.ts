@@ -38,11 +38,14 @@ import {
   buyRelic,
   claimReward,
   closeEvent,
+  combatOptionsFor,
   createRun,
   describeFightMusic,
   endRun,
   fightDifficulty,
   leaveShop,
+  monsterFightDifficulty,
+  monsterHpScale,
   nodeById,
   openEvent,
   openShop,
@@ -951,6 +954,10 @@ function renderActiveRun(app: App, run: RunState): void {
       <aside class="dungeon-side">
         ${(() => {
           const bossKnown = (app.profile.dungeon.defeatedMonsters[boss.id] ?? 0) > 0;
+          const bossNode = run.map.rows[run.map.rows.length - 1]?.[0];
+          const bossDiff = bossNode ? monsterFightDifficulty(run, bossNode, boss) : run.difficulty;
+          const bossDmgMult = combatOptionsFor(run, app.profile.dungeon, computeResonance(app.profile)).damageMult;
+          const bossScaledHp = Math.round(boss.hp * monsterHpScale(boss, bossDiff, bossDmgMult));
           return `
         <section class="card biome-boss-card" data-biome="${biome.id}">
           ${
@@ -966,7 +973,7 @@ function renderActiveRun(app: App, run: RunState): void {
             <div class="boss-target-row">
               <span class="boss-kicker">${boss.bossIcon ?? '🐉'} Act ${run.floor + 1} Boss:</span>
               <b>${bossKnown ? esc(boss.name) : '??? (Unseen Act Boss)'}</b>
-              ${bossKnown ? `<span class="pill" style="font-size:10px;padding:1px 7px">❤️ ${boss.hp}</span>` : ''}
+              ${bossKnown ? `<span class="pill" style="font-size:10px;padding:1px 7px">❤️ ${bossScaledHp}</span>` : ''}
             </div>
             ${
               bossKnown

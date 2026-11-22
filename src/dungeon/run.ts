@@ -431,6 +431,26 @@ export function combatOptionsFor(
   };
 }
 
+/**
+ * Computes an HP multiplier from the encounter's expected clean-play DPS so
+ * normal battles last roughly ~10 seconds across Worlds and tempos (elites ~16–19s, bosses ~24–30s).
+ */
+export function monsterHpScale(
+  def: Pick<MonsterDef, 'tier'>,
+  difficulty: Pick<DifficultySettings, 'bpm' | 'rhythm' | 'chordChance' | 'maxChordSize' | 'accidentalChance'>,
+  damageMult = 1,
+): number {
+  const bps = difficulty.bpm / 60;
+  const eventsPerBeat =
+    difficulty.rhythm === 0 ? 1.0 : difficulty.rhythm === 1 ? 0.68 : difficulty.rhythm === 2 ? 1.3 : 1.22;
+  const chordFactor = 1 + difficulty.chordChance * (difficulty.maxChordSize >= 3 ? 1.15 : 0.95);
+  const critFactor = 1 + Math.min(0.45, difficulty.accidentalChance + 0.12) * 0.5;
+  const expectedDps = bps * eventsPerBeat * 9.5 * chordFactor * critFactor * 1.12 * Math.max(0.5, damageMult);
+  if (def.tier === 'boss') return clamp(expectedDps / 11.0, 1.0, 3.2);
+  if (def.tier === 'elite') return clamp(expectedDps / 8.5, 1.1, 4.0);
+  return clamp(expectedDps / 5.0, 1.5, 5.5);
+}
+
 export function fightDepth(run: RunState, node: Pick<MapNode, 'row' | 'type'>): number {
   const actBase = run.floor * 12;
   const rowStep = Math.max(0, node.row);

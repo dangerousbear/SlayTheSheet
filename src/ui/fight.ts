@@ -12,6 +12,7 @@ import {
   describeFightMusic,
   endRun,
   monsterFightDifficulty,
+  monsterHpScale,
   nodeById,
   runBiome,
   runWorld,
@@ -257,14 +258,11 @@ export class FightController {
     };
     this.renderReadyStaff();
 
-    const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon));
     const resonance = computeResonance(app.profile);
-    this.combat = new Combat(
-      this.session,
-      run.hero,
-      monster,
-      combatOptionsFor(run, app.profile.dungeon, resonance),
-    );
+    const combatOpts = combatOptionsFor(run, app.profile.dungeon, resonance);
+    const hpScale = monsterHpScale(def, this.spec.difficulty, combatOpts.damageMult);
+    const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon), hpScale);
+    this.combat = new Combat(this.session, run.hero, monster, combatOpts);
 
     this.renderOpts = {
       noteNames: settings.noteNames,

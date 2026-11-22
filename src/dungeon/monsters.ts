@@ -1715,12 +1715,12 @@ export function monsterById(id: string): MonsterDef {
   return def;
 }
 
-/** Instantiates a monster for battle, applying swift and timer scaling. */
-export function instantiate(def: MonsterDef, _floor: number, timerScale: number): MonsterInstance {
+/** Instantiates a monster for battle, applying swift, timer, and optional HP scaling. */
+export function instantiate(def: MonsterDef, _floor: number, timerScale: number, hpScale = 1): MonsterInstance {
   const swiftFactor = def.traits.includes('swift') ? 0.8 : 1;
   return {
     def,
-    maxHp: def.hp,
+    maxHp: Math.max(1, Math.round(def.hp * hpScale)),
     damage: def.damage,
     intervalMs: Math.round(def.intervalMs * swiftFactor * timerScale),
   };

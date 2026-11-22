@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
-import type { MusicSource, NoteEvent } from '../music/generator';
+import { MusicGenerator, type MusicSource, type NoteEvent } from '../music/generator';
+import { createRng } from '../music/rng';
 import { keyByName, spellMidi } from '../music/theory';
 import { BattleReadyGate, Combat, type CombatEvent, heroDamage, heroShield, isHardEvent } from './combat';
 import { instantiate, monsterById } from './monsters';
-import type { HeroState } from './run';
+import { type HeroState, monsterHpScale } from './run';
+import { worldById } from './worlds';
 import type { NotePrompt } from '../music/notePrompt';
 
 function source(entries: [number, number, ...number[]][], opts: { accidental?: boolean } = {}): MusicSource {
@@ -389,5 +391,66 @@ describe('Combat', () => {
     advanceBoth(sloppySession, sloppyCombat, dragon.intervalMs);
     expect(sloppyHero.hp).toBeLessThan(80);
     sloppyCombat.destroy();
+  });
+
+  it('scales monster HP by fight DPS and tier so normal combats last roughly ~10 seconds across Worlds', () => {
+    const w1 = worldById('w1').base;
+    const w3 = worldById('w3').base;
+    const w7 = worldById('w7').base;
+
+    const slime = monsterById('offkey-slime');
+    const bat = monsterById('flat-bat');
+    const elite = monsterById('goblin-bandmaster');
+    const boss = monsterById('bone-conductor');
+
+    const s1 = monsterHpScale(slime, w1, 1);
+    const s3 = monsterHpScale(slime, w3, 1);
+    const s7 = monsterHpScale(slime, w7, 1);
+    expect(s1).toBeGreaterThanOrEqual(1.5);
+    expect(s3).toBeGreaterThan(s1);
+    expect(s7).toBeGreaterThan(s3);
+    expect(s7).toBeLessThanOrEqual(5.5);
+
+    const eScale = monsterHpScale(elite, w3, 1);
+    const bScale = monsterHpScale(boss, w3, 1);
+    expect(eScale).toBeGreaterThanOrEqual(1.1);
+    expect(eScale).toBeLessThanOrEqual(4.0);
+    expect(bScale).toBeGreaterThanOrEqual(1.0);
+    expect(bScale).toBeLessThanOrEqual(3.2);
+
+    expect(instantiate(slime, 0, 1, s1).maxHp).toBe(Math.round(slime.hp * s1));
+
+    const simulateRealFightMs = (def: typeof slime, diff: typeof w1) => {
+      const gen = new MusicGenerator(diff, createRng(17));
+      const session = new GameSession(config({ mode: 'tempo', bpm: diff.bpm, leadInBeats: 0 }), gen);
+      const hero = makeHero();
+      const scale = monsterHpScale(def, diff, 1);
+      const combat = new Combat(session, hero, instantiate(def, 0, 1, scale), { damageMult: 1 });
+
+      while (combat.outcome === null && session.timeMs < 45000) {
+        session.update(10);
+        combat.update(10);
+        while (session.target && !session.target.event.grace && session.beat >= session.target.event.beat - 0.001) {
+          const ev = session.target;
+          for (const n of ev.event.notes) session.noteOn(n.midi);
+          if (session.target === ev) break;
+        }
+      }
+      combat.destroy();
+      return { outcome: combat.outcome, durationMs: session.timeMs };
+    };
+
+    const w1Slime = simulateRealFightMs(slime, w1);
+    const w3Slime = simulateRealFightMs(slime, w3);
+    const w3Bat = simulateRealFightMs(bat, w3);
+    expect(w1Slime.outcome).toBe('victory');
+    expect(w3Slime.outcome).toBe('victory');
+    expect(w3Bat.outcome).toBe('victory');
+    expect(w1Slime.durationMs).toBeGreaterThanOrEqual(7000);
+    expect(w1Slime.durationMs).toBeLessThanOrEqual(14000);
+    expect(w3Slime.durationMs).toBeGreaterThanOrEqual(7000);
+    expect(w3Slime.durationMs).toBeLessThanOrEqual(14000);
+    expect(w3Bat.durationMs).toBeGreaterThanOrEqual(7000);
+    expect(w3Bat.durationMs).toBeLessThanOrEqual(14000);
   });
 });
