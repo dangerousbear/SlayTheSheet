@@ -15,9 +15,30 @@ import {
   spellMidi,
   staffPosition,
 } from '../music/theory';
+import type { IntentKind } from '../dungeon/monsters';
 import type { EventState, GameSession, Judgment, SessionEvent } from '../game/session';
 import type { InputHub } from '../input/inputHub';
 import { GLYPH, drawGlyph } from './glyphs';
+
+export interface CombatHudSnapshot {
+  heroHp: number;
+  heroMaxHp: number;
+  heroShield: number;
+  monsterName: string;
+  monsterHp: number;
+  monsterMaxHp: number;
+  monsterShield: number;
+  intentKind: IntentKind;
+  intentName: string;
+  intentDamage: number;
+  intentHits: number;
+  intentAmount: number;
+  attackProgress: number;
+  windingUp: boolean;
+  enrage: number;
+  adaptation: number;
+  missPenalty: number;
+}
 
 export interface RenderOptions {
   noteNames: 'never' | 'mistakes' | 'always';
@@ -37,6 +58,8 @@ export interface RenderOptions {
   hideCanvasCountIn?: boolean;
   /** Keeps upcoming notes hidden behind atmospheric fog until staging completes. */
   fogNotes?: boolean;
+  /** Live combat metrics drawn directly around the play zone for effortless focus. */
+  combatHud?: () => CombatHudSnapshot;
 }
 
 const COLOR = {
@@ -494,6 +517,7 @@ export class GameRenderer {
     this.drawMusic();
     if (this.fogAlpha > 0.005) this.drawFog();
     this.drawHeader();
+    this.drawCombatFocusHud();
     this.drawEffects();
     this.drawCountIn();
     ctx.restore();
@@ -1190,6 +1214,195 @@ export class GameRenderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(badgeText, pillX + padX, pillY + pillH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  private drawCombatFocusHud(): void {
+    const getHud = this.options.combatHud;
+    if (!getHud) return;
+    const snap = getHud();
+    const ctx = this.ctx;
+    const L = this.layout;
+    const { x: px, y: py, w: pw, h: ph } = L.paper;
+
+    const stripRight = px + pw - 10;
+    const stripX = Math.max(px + 10, Math.min(L.hitX - 36, stripRight - 360));
+    const stripW = Math.max(200, stripRight - stripX);
+    const stripH = clamp(L.s * 1.9, 28, 36);
+    const stripY = py + 6;
+    const windPulse = snap.windingUp ? 0.55 + 0.45 * Math.sin(this.clock / 80) : 0;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 16, 32, 0.9)';
+    ctx.strokeStyle = snap.windingUp ? `rgba(239, 68, 68, ${windPulse})` : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = snap.windingUp ? 2 : 1;
+    ctx.beginPath();
+    ctx.roundRect(stripX, stripY, stripW, stripH, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    const drawMeter = (mx: number, my: number, mw: number, mh: number, frac: number, fill: string, shieldFrac = 0) => {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath();
+      ctx.roundRect(mx, my, mw, mh, mh / 2);
+      ctx.fill();
+      const fw = mw * clamp(frac, 0, 1);
+      if (fw > 0.5) {
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(mx, my, fw, mh, mh / 2);
+        ctx.fill();
+      }
+      const sw = mw * clamp(shieldFrac, 0, 1);
+      if (sw > 0.5) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(mx, my, sw, Math.max(2, mh * 0.45), mh / 2);
+        ctx.fill();
+      }
+    };
+
+    const padX = 10;
+    const colGap = 12;
+    const colW = Math.max(54, (stripW - padX * 2 - colGap * 2) / 3);
+    const c1 = stripX + padX;
+    const c2 = c1 + colW + colGap;
+    const c3 = c2 + colW + colGap;
+    const labelY = stripY + stripH * 0.35;
+    const barY = stripY + stripH * 0.67;
+    const barH = 6;
+    const fontSize = clamp(Math.round(stripH * 0.34), 10, 12.5);
+    ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+
+    // Column 1: Hero HP & Shield (directly over the hit line)
+    const heroFrac = snap.heroMaxHp > 0 ? snap.heroHp / snap.heroMaxHp : 0;
+    const heroColor = heroFrac >= 0.55 ? '#22c55e' : heroFrac >= 0.28 ? '#f59e0b' : '#ef4444';
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'left';
+    ctx.fillText(`❤️ ${snap.heroHp}/${snap.heroMaxHp}`, c1, labelY, colW * 0.68);
+    if (snap.heroShield > 0) {
+      ctx.fillStyle = snap.heroShield >= snap.intentDamage && snap.intentDamage > 0 ? '#38bdf8' : '#7dd3fc';
+      ctx.textAlign = 'right';
+      ctx.fillText(`🛡️ ${snap.heroShield}`, c1 + colW, labelY, colW * 0.38);
+    }
+    drawMeter(c1, barY, colW, barH, heroFrac, heroColor, snap.heroMaxHp > 0 ? snap.heroShield / snap.heroMaxHp : 0);
+
+    // Column 2: Monster Intent & Attack Timer
+    let intentText: string;
+    let intentColor: string;
+    if (snap.intentDamage > 0) {
+      const blocked = snap.heroShield >= snap.intentDamage;
+      const perHit = snap.intentHits > 1 ? Math.round(snap.intentDamage / snap.intentHits) : snap.intentDamage;
+      const dmgLabel = snap.intentHits > 1 ? `${perHit}×${snap.intentHits}` : `${snap.intentDamage}`;
+      const drainTag = snap.intentKind === 'drain' ? ' 💚' : '';
+      const enrageTag = snap.enrage > 0 ? ` +${snap.enrage}🔥` : '';
+      intentText = `⚔️ ${dmgLabel}${drainTag}${enrageTag}${blocked ? ' BLOCKED' : ''}`;
+      intentColor = blocked ? '#38bdf8' : snap.windingUp ? '#fca5a5' : '#fde68a';
+    } else if (snap.intentKind === 'fortify') {
+      intentText = `🛡️ +${snap.intentAmount}`;
+      intentColor = '#7dd3fc';
+    } else if (snap.intentKind === 'buff') {
+      intentText = `💪 +${snap.intentAmount}`;
+      intentColor = '#e879f9';
+    } else {
+      intentText = `🌀 ${snap.intentName}`;
+      intentColor = '#ddd6fe';
+    }
+    ctx.fillStyle = intentColor;
+    ctx.textAlign = 'left';
+    ctx.fillText(intentText, c2, labelY, snap.windingUp ? colW - 18 : colW);
+    if (snap.windingUp) {
+      ctx.fillStyle = '#fca5a5';
+      ctx.textAlign = 'right';
+      ctx.fillText('⚡', c2 + colW, labelY);
+    }
+    const timerColor = snap.windingUp ? '#ef4444' : snap.attackProgress > 0.65 ? '#f59e0b' : '#a78bfa';
+    drawMeter(c2, barY, colW, barH, snap.attackProgress, timerColor);
+
+    // Column 3: Monster HP & Shield
+    const monsterFrac = snap.monsterMaxHp > 0 ? snap.monsterHp / snap.monsterMaxHp : 0;
+    if (colW >= 155) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'left';
+      ctx.fillText(snap.monsterName, c3, labelY, colW * 0.45);
+    }
+    ctx.fillStyle = '#fecdd3';
+    ctx.textAlign = 'right';
+    const monsterHpLabel = `👹 ${snap.monsterHp}/${snap.monsterMaxHp}${snap.monsterShield > 0 ? ` 🛡️${snap.monsterShield}` : ''}`;
+    ctx.fillText(monsterHpLabel, c3 + colW, labelY, colW >= 155 ? colW * 0.54 : colW);
+    drawMeter(c3, barY, colW, barH, monsterFrac, '#f43f5e', snap.monsterMaxHp > 0 ? snap.monsterShield / snap.monsterMaxHp : 0);
+
+    // Bottom focus pills near the hit line: Pace / Miss Penalty & Fury readiness
+    const bFontSize = clamp(Math.round(L.s * 0.62), 10, 12);
+    ctx.font = `700 ${bFontSize}px system-ui, sans-serif`;
+    const bH = 20;
+    const bY = py + ph - bH - 6;
+    const pills: { text: string; bg: string; border: string; fg: string }[] = [];
+
+    if (snap.missPenalty > 0) {
+      pills.push({
+        text: `⚠ Below Pace · Miss -${snap.missPenalty} HP`,
+        bg: snap.adaptation <= -0.5 ? 'rgba(127, 29, 29, 0.92)' : 'rgba(120, 53, 15, 0.92)',
+        border: 'rgba(251, 191, 36, 0.65)',
+        fg: '#fde68a',
+      });
+    } else if (snap.adaptation >= 0.25) {
+      pills.push({
+        text: `🔥 Pace +${Math.round(snap.adaptation * 100)}%`,
+        bg: 'rgba(6, 78, 59, 0.9)',
+        border: 'rgba(52, 211, 153, 0.55)',
+        fg: '#6ee7b7',
+      });
+    } else {
+      pills.push({
+        text: '✓ On Pace',
+        bg: 'rgba(17, 24, 39, 0.86)',
+        border: 'rgba(52, 211, 153, 0.45)',
+        fg: '#a7f3d0',
+      });
+    }
+
+    if (this.session.flowActive) {
+      pills.push({
+        text: '⚡ FURY ×2',
+        bg: 'rgba(217, 119, 6, 0.95)',
+        border: '#fde68a',
+        fg: '#fef3c7',
+      });
+    } else if (this.session.flowReady) {
+      const pulse = 0.65 + 0.35 * Math.sin(this.clock / 130);
+      pills.push({
+        text: '⚡ FURY READY · Pedal / Space',
+        bg: `rgba(180, 83, 9, ${0.85 + 0.1 * pulse})`,
+        border: `rgba(253, 224, 71, ${pulse})`,
+        fg: '#fef08a',
+      });
+    }
+
+    const bPadX = 9;
+    const bGap = 8;
+    const widths = pills.map((p) => ctx.measureText(p.text).width + bPadX * 2);
+    const totalW = widths.reduce((a, b) => a + b, 0) + bGap * (pills.length - 1);
+    let bx = clamp(L.hitX - 18, px + 10, Math.max(px + 10, px + pw - totalW - 10));
+
+    for (let i = 0; i < pills.length; i++) {
+      const pill = pills[i];
+      const bw = Math.min(widths[i], px + pw - 10 - bx);
+      if (bw <= 24) break;
+      ctx.fillStyle = pill.bg;
+      ctx.strokeStyle = pill.border;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(bx, bY, bw, bH, bH / 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = pill.fg;
+      ctx.textAlign = 'left';
+      ctx.fillText(pill.text, bx + bPadX, bY + bH / 2 + 0.5, bw - bPadX * 2);
+      bx += bw + bGap;
+    }
+
     ctx.restore();
   }
 

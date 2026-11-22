@@ -1,6 +1,6 @@
 import { bgmThemeForMonster } from '../audio/monsterThemes';
 import { heroClassById } from '../dungeon/classes';
-import { BattleReadyGate, Combat, type CombatEvent } from '../dungeon/combat';
+import { BattleReadyGate, Combat, type CombatEvent, missPenaltyDamage } from '../dungeon/combat';
 import { syncMetaUnlocks } from '../dungeon/meta';
 import { instantiate, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
@@ -279,6 +279,35 @@ export class FightController {
       monsterAccent: def.palette.accent,
       hideCanvasCountIn: true,
       fogNotes: true,
+      combatHud: () => {
+        const intent = this.combat.currentIntent;
+        const proj = this.combat.projectedIntentDamage;
+        const adaptation = this.session.source.adaptationLevel ?? 0;
+        const missPenalty = missPenaltyDamage({
+          adaptationLevel: adaptation,
+          monsterDamage: this.combat.monster.damage,
+          armorPlate: this.combat.hero.relics.includes('armorPlate'),
+        });
+        return {
+          heroHp: Math.max(0, this.combat.hero.hp),
+          heroMaxHp: this.combat.hero.maxHp,
+          heroShield: this.combat.hero.shield ?? 0,
+          monsterName: this.combat.monster.def.name,
+          monsterHp: Math.max(0, this.combat.monsterHp),
+          monsterMaxHp: this.combat.monster.maxHp,
+          monsterShield: this.combat.monsterShield,
+          intentKind: intent.kind,
+          intentName: intent.name,
+          intentDamage: proj.total,
+          intentHits: proj.hits,
+          intentAmount: intent.shield ?? intent.strength ?? intent.heal ?? 0,
+          attackProgress: this.combat.attackProgress,
+          windingUp: this.combat.windingUp,
+          enrage: this.combat.enrage,
+          adaptation,
+          missPenalty,
+        };
+      },
     };
 
     this.renderer = new GameRenderer($(root, '.score-canvas') as HTMLCanvasElement, this.session, app.hub, this.renderOpts);
