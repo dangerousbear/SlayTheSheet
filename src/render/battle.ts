@@ -104,6 +104,13 @@ const INTENT_STYLE: Record<IntentKind, { icon: string; stroke: string; fill: str
   },
 };
 
+export interface BattleStageInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 export class BattleRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
@@ -115,6 +122,7 @@ export class BattleRenderer {
   private heroLunge = 0;
   private heroHurt = 0;
   private monsterLunge = 0;
+  private monsterCast = 0;
   private monsterHurt = 0;
   private monsterDying = 0;
   private shake = 0;
@@ -133,6 +141,7 @@ export class BattleRenderer {
     private readonly monster: MonsterInstance,
     private readonly theme: FloorTheme,
     private readonly heroClassId: HeroClassId = 'bard',
+    private stageInsets?: BattleStageInsets,
   ) {
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D is not available');
@@ -193,21 +202,106 @@ export class BattleRenderer {
   }
 
   showHeal(amount: number): void {
-    const hx = this.width * 0.24;
-    const hy = this.height * 0.52;
-    this.texts.push(this.float(`+${amount} HP`, hx, hy, '#34d399', 18));
-    this.burst(hx, hy, '#34d399', 14);
+    const pos = this.stagePositions();
+    this.texts.push(this.float(`+${amount} HP`, pos.heroX, pos.heroY - 12, '#34d399', 18));
+    this.burst(pos.heroX, pos.heroY, '#34d399', 14);
   }
 
   showShield(amount: number): void {
-    const hx = this.width * 0.24;
-    const hy = this.height * 0.46;
-    this.texts.push(this.float(`+${amount} 🛡️`, hx, hy, '#38bdf8', 17));
-    this.burst(hx, hy, '#38bdf8', 12);
+    const pos = this.stagePositions();
+    this.texts.push(this.float(`+${amount} 🛡️`, pos.heroX, pos.heroY - 28, '#38bdf8', 17));
+    this.burst(pos.heroX, pos.heroY, '#38bdf8', 12);
   }
 
   setFury(active: boolean): void {
     this.furyActive = active;
+  }
+
+  setStageInsets(insets: BattleStageInsets): void {
+    this.stageInsets = insets;
+  }
+
+  /** Animates the monster casting an incoming note/chord onto the right edge of the sheet. */
+  pulseCast(yNorm = 0.5): void {
+    this.monsterCast = 1;
+    const pos = this.stagePositions();
+    const clampedNorm = Math.max(0.22, Math.min(0.78, yNorm));
+    const castY = pos.stageTop + pos.stageH * clampedNorm;
+    const startX = Math.max(pos.sheetRightX + 6, pos.monsterX - 18);
+    const count = 6;
+    for (let i = 0; i < count; i++) {
+      const life = 220 + Math.random() * 140;
+      const dist = Math.max(24, startX - pos.sheetRightX);
+      const vx = -(dist / life) * (0.9 + Math.random() * 0.25);
+      const vy = (castY - pos.monsterY) / life - 0.045 + (Math.random() - 0.5) * 0.05;
+      this.particles.push({
+        x: startX + (Math.random() - 0.5) * 8,
+        y: pos.monsterY + (Math.random() - 0.5) * 14,
+        vx,
+        vy,
+        life,
+        maxLife: life,
+        color: i % 2 === 0 ? this.monster.def.palette.accent : '#fde68a',
+        size: 2.5 + Math.random() * 2.5,
+      });
+    }
+  }
+
+  private stagePositions() {
+    const w = this.width;
+    const h = this.height;
+    const insets = this.stageInsets;
+    if (!insets) {
+      const baseY = h * 0.82;
+      const baseSize = Math.min(h * 0.34, w * 0.14);
+      const panelW = Math.min(290, Math.max(195, w * 0.29));
+      const monsterX = w * 0.72;
+      return {
+        unified: false,
+        stageTop: 58,
+        stageBottom: baseY,
+        stageH: Math.max(80, h - 58),
+        heroX: w * 0.24,
+        heroY: h * 0.54,
+        monsterX,
+        monsterY: h * 0.52,
+        baseY,
+        baseSize,
+        heroPanelW: Math.min(210, Math.max(150, w * 0.2)),
+        panelW,
+        panelX: Math.min(w - panelW - 14, Math.max(w * 0.5, monsterX - panelW / 2)),
+        panelY: 58,
+        sheetRightX: w * 0.5,
+      };
+    }
+
+    const stageTop = insets.top;
+    const stageBottom = Math.max(stageTop + 180, h - insets.bottom);
+    const stageH = stageBottom - stageTop;
+    const heroX = Math.max(48, insets.left * 0.5);
+    const monsterX = w - Math.max(70, insets.right * 0.5);
+    const panelW = Math.min(234, Math.max(154, insets.right - 14));
+    const panelX = w - insets.right + (insets.right - panelW) / 2;
+    const panelY = stageTop + 8;
+    const baseY = Math.min(stageBottom - 36, stageTop + stageH * 0.68);
+    const baseSize = Math.min(stageH * 0.34, insets.left * 0.72, 128);
+    return {
+      unified: true,
+      stageTop,
+      stageBottom,
+      stageH,
+      heroX,
+      heroY: baseY - baseSize * 0.45,
+      monsterX,
+      monsterY: baseY - baseSize * 0.45,
+      baseY,
+      baseSize,
+      heroPanelW: Math.max(92, Math.min(insets.left - 12, 148)),
+      panelW,
+      panelX,
+      panelY,
+      sheetRightX: w - insets.right,
+    };
   }
 
   frame(dtMs: number): void {
@@ -223,23 +317,25 @@ export class BattleRenderer {
 
     this.drawBackground();
 
-    const w = this.width;
-    const h = this.height;
-    const baseY = h * 0.82;
-    const heroX = w * 0.24;
-    const monsterX = w * 0.72;
-    const baseSize = Math.min(h * 0.34, w * 0.14);
+    const pos = this.stagePositions();
+    if (pos.unified) {
+      const glowW = 36 + this.monsterCast * 26;
+      const aura = ctx.createLinearGradient(pos.sheetRightX, 0, pos.sheetRightX + glowW, 0);
+      aura.addColorStop(0, this.monster.def.palette.accent);
+      aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.save();
+      ctx.globalAlpha = 0.14 + this.monsterCast * 0.34;
+      ctx.fillStyle = aura;
+      ctx.fillRect(pos.sheetRightX, pos.stageTop + 12, glowW, Math.max(80, pos.stageH - 24));
+      ctx.restore();
+    }
 
-    // Monster panel sits below the top HUD bar and above the monster; clamp monster height so it never overlaps.
-    const panelW = Math.min(290, Math.max(195, w * 0.29));
-    const panelX = Math.min(w - panelW - 14, Math.max(w * 0.5, monsterX - panelW / 2));
-    const panelY = 58;
-    const panelH = this.drawMonsterPanel(panelX, panelY, panelW);
+    const panelH = this.drawMonsterPanel(pos.panelX, pos.panelY, pos.panelW);
+    const maxArtH = Math.max(48, pos.baseY - (pos.panelY + panelH + 8));
+    const maxArtW = pos.unified ? this.stageInsets!.right * 0.68 : pos.baseSize;
+    const monsterSize = Math.min(maxArtH, Math.min(pos.baseSize, maxArtW) * (this.monster.def.scale ?? 1));
 
-    const maxArtH = Math.max(48, baseY - (panelY + panelH + 6));
-    const monsterSize = Math.min(maxArtH, baseSize * (this.monster.def.scale ?? 1));
-
-    drawHero(ctx, heroX, baseY, baseSize, {
+    drawHero(ctx, pos.heroX, pos.baseY, pos.baseSize, {
       t: this.clock,
       lunge: this.heroLunge,
       hurt: this.heroHurt,
@@ -247,51 +343,67 @@ export class BattleRenderer {
       palette: heroClassById(this.heroClassId).palette,
     });
 
-    drawMonster(ctx, this.monster.def.art, this.monster.def.palette, monsterX, baseY, monsterSize, {
+    drawMonster(ctx, this.monster.def.art, this.monster.def.palette, pos.monsterX, pos.baseY, monsterSize, {
       t: this.clock,
       windup: this.combat.windingUp ? 1 : 0,
       hurt: this.monsterHurt,
       dying: this.monsterDying,
-      lunge: this.monsterLunge,
+      lunge: Math.max(this.monsterLunge, this.monsterCast * 0.45),
       crown: this.monster.def.crown,
     });
 
-    this.drawHeroPanel(heroX, baseY + 6, Math.min(210, Math.max(150, w * 0.2)));
+    this.drawHeroPanel(pos.heroX, pos.baseY + 8, pos.heroPanelW);
     this.drawEffects();
     this.drawBanners();
 
     if (this.vignette > 0.01) {
       ctx.fillStyle = `rgba(220, 38, 38, ${this.vignette * 0.38})`;
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(0, 0, this.width, this.height);
     }
 
     ctx.restore();
   }
 
   private onCombatEvent(event: CombatEvent): void {
-    const mx = this.width * 0.72;
-    const my = this.height * 0.52;
-    const hx = this.width * 0.24;
-    const hy = this.height * 0.54;
+    const pos = this.stagePositions();
+    const mx = pos.monsterX;
+    const my = pos.monsterY;
+    const hx = pos.heroX;
+    const hy = pos.heroY;
 
     switch (event.type) {
       case 'heroStrike': {
         this.heroLunge = 1;
         this.monsterHurt = 1;
         const color = event.crit ? '#fbbf24' : '#ffffff';
-        this.slashes.push({ x: mx, y: my, r: Math.min(54, this.height * 0.22), life: 240, maxLife: 240, color });
+        this.slashes.push({ x: mx, y: my, r: Math.min(54, pos.stageH * 0.18), life: 240, maxLife: 240, color });
         this.burst(mx, my, event.crit ? '#fbbf24' : '#38bdf8', event.crit ? 18 : 10);
+        if (pos.unified) {
+          for (let i = 0; i < (event.crit ? 7 : 4); i++) {
+            const life = 180 + Math.random() * 110;
+            this.particles.push({
+              x: pos.sheetRightX + 4,
+              y: my + (Math.random() - 0.5) * 28,
+              vx: Math.max(0.24, (mx - pos.sheetRightX) / life),
+              vy: (Math.random() - 0.5) * 0.08,
+              life,
+              maxLife: life,
+              color: event.crit ? '#fbbf24' : '#38bdf8',
+              size: event.crit ? 3.8 : 2.6,
+            });
+          }
+        }
         const label = event.crit ? `CRIT! -${event.damage}` : `-${event.damage}`;
-        this.texts.push(this.float(label, mx + (Math.random() - 0.5) * 26, my - 18, color, event.crit ? 22 : 16));
+        this.texts.push(this.float(label, mx + (Math.random() - 0.5) * 22, my - 18, color, event.crit ? 20 : 15));
         break;
       }
       case 'fury': {
         this.heroLunge = 1;
         this.monsterHurt = 1;
         this.shake = 7;
-        this.slashes.push({ x: mx, y: my, r: Math.min(72, this.height * 0.28), life: 360, maxLife: 360, color: '#f59e0b' });
+        this.slashes.push({ x: mx, y: my, r: Math.min(72, pos.stageH * 0.24), life: 360, maxLife: 360, color: '#f59e0b' });
         this.burst(mx, my, '#fbbf24', 30);
-        this.texts.push(this.float(`FURY! -${event.damage}`, mx, my - 28, '#fbbf24', 25));
+        this.texts.push(this.float(`FURY! -${event.damage}`, mx, my - 28, '#fbbf24', 22));
         break;
       }
       case 'monsterAttack': {
@@ -436,6 +548,7 @@ export class BattleRenderer {
     this.heroLunge = Math.max(0, this.heroLunge - dt / 240);
     this.heroHurt = Math.max(0, this.heroHurt - dt / 280);
     this.monsterLunge = Math.max(0, this.monsterLunge - dt / 260);
+    this.monsterCast = Math.max(0, this.monsterCast - dt / 220);
     this.monsterHurt = Math.max(0, this.monsterHurt - dt / 240);
     if (this.combat.outcome === 'victory') {
       this.monsterDying = Math.min(1, this.monsterDying + dt / 1000);
@@ -962,7 +1075,8 @@ export class BattleRenderer {
   private drawHeroPanel(cx: number, y: number, w: number): void {
     const ctx = this.ctx;
     const hero = this.combat.hero;
-    const x = Math.max(12, cx - w / 2);
+    const leftEdge = this.stageInsets ? Math.max(6, this.stageInsets.left - w - 6) : 12;
+    const x = Math.max(6, Math.min(leftEdge, cx - w / 2));
     const barH = 12;
     const frac = Math.max(0, Math.min(1, hero.hp / hero.maxHp));
 
@@ -995,7 +1109,7 @@ export class BattleRenderer {
     const shieldText = shield > 0 ? ` · 🛡️${shield}` : '';
     const furyText = this.furyActive ? ' · FURY ×2' : '';
     const label = `HP ${hero.hp}/${hero.maxHp}${shieldText}${furyText}`;
-    ctx.fillText(label, x + w / 2, y + 5 + barH / 2);
+    ctx.fillText(label, x + w / 2, y + 5 + barH / 2, w - 12);
     ctx.restore();
   }
 

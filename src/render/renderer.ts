@@ -27,6 +27,12 @@ export interface RenderOptions {
   pianoRange: [number, number];
   /** Height reserved at the top for the DOM HUD. */
   hudHeight: number;
+  /** Horizontal margin on the left side of the score (e.g. for the Hero on a unified battle canvas). */
+  leftInset?: number;
+  /** Horizontal margin on the right side of the score (e.g. for the Monster throwing notes). */
+  rightInset?: number;
+  /** Optional accent color drawn along the right edge of the parchment where notes spawn from the monster. */
+  monsterAccent?: string;
   /** Suppresses the default floating beat numbers on the score (e.g. when Battle countdown owns it). */
   hideCanvasCountIn?: boolean;
   /** Keeps upcoming notes hidden behind atmospheric fog until staging completes. */
@@ -224,6 +230,14 @@ export class GameRenderer {
     this.layout = this.computeLayout();
   }
 
+  get paperRect(): Rect {
+    return this.layout.paper;
+  }
+
+  get rightEdgeBeat(): number {
+    return this.session.beat + (this.layout.paper.x + this.layout.paper.w - this.layout.hitX) / this.layout.pxPerBeat;
+  }
+
   private computeLayout(): Layout {
     const grand = this.session.source.clefs.length === 2;
     const margin = 12;
@@ -234,7 +248,14 @@ export class GameRenderer {
     const s = clamp(available / units, 6, grand ? 22 : 26);
     // Trim the paper to the music so the staff isn't lost in a sea of cream on tall screens.
     const paperH = Math.min(available, s * (units + 2));
-    const paper: Rect = { x: margin, y: top + (available - paperH) / 2, w: this.width - margin * 2, h: paperH };
+    const leftX = this.options.leftInset ?? margin;
+    const rightPad = this.options.rightInset ?? margin;
+    const paper: Rect = {
+      x: leftX,
+      y: top + (available - paperH) / 2,
+      w: Math.max(240, this.width - leftX - rightPad),
+      h: paperH,
+    };
     const mid = paper.y + paper.h / 2;
     const staves: StaffGeometry[] = grand
       ? [
@@ -467,6 +488,7 @@ export class GameRenderer {
     ctx.clip();
     this.drawStaffLines(this.layout.paper.x, this.layout.paper.x + this.layout.paper.w);
     this.drawHitLine();
+    this.drawMonsterCastEdge();
     this.drawMusic();
     if (this.fogAlpha > 0.005) this.drawFog();
     this.drawHeader();
@@ -533,6 +555,24 @@ export class GameRenderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  private drawMonsterCastEdge(): void {
+    const accent = this.options.monsterAccent;
+    if (!accent || this.options.fogNotes) return;
+    const { x, y, w, h } = this.layout.paper;
+    const s = this.layout.s;
+    const edgeW = Math.min(2.6 * s, w * 0.25);
+    const startX = x + w - edgeW;
+    const ctx = this.ctx;
+    ctx.save();
+    const grad = ctx.createLinearGradient(startX, 0, x + w, 0);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, accent);
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = grad;
+    ctx.fillRect(startX, y, edgeW, h);
+    ctx.restore();
   }
 
   private drawStaffLines(fromX: number, toX: number): void {

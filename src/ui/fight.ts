@@ -29,14 +29,37 @@ import { MusicGenerator } from '../music/generator';
 import { NoteChoiceController, type NotePrompt, pickBattleStartNotes, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
 import { type KeySignature, describeKeySignature, midiLabel } from '../music/theory';
-import { BattleRenderer } from '../render/battle';
+import { BattleRenderer, type BattleStageInsets } from '../render/battle';
 import { hydrateMiniStaves, renderMiniGrandStaff } from '../render/miniStaff';
 import { GameRenderer, type RenderOptions, pianoRangeFor } from '../render/renderer';
 import type { App } from './app';
 import { $, esc } from './html';
 
-function battleHeight(): number {
-  return Math.round(Math.min(340, Math.max(190, window.innerHeight * 0.36)));
+function fightLayoutMetrics(showPiano: boolean): {
+  hudTop: number;
+  leftInset: number;
+  rightInset: number;
+  pianoH: number;
+  stageInsets: BattleStageInsets;
+} {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const hudTop = 52;
+  const leftInset = Math.round(Math.min(180, Math.max(108, w * 0.145)));
+  const rightInset = Math.round(Math.min(256, Math.max(182, w * 0.22)));
+  const pianoH = showPiano ? Math.round(Math.min(120, Math.max(56, h * 0.17)) + 16) : 12;
+  return {
+    hudTop,
+    leftInset,
+    rightInset,
+    pianoH,
+    stageInsets: {
+      top: hudTop,
+      bottom: pianoH,
+      left: leftInset,
+      right: rightInset,
+    },
+  };
 }
 
 export class FightController {
@@ -70,6 +93,7 @@ export class FightController {
   private countdownTimer = 0;
   private readyWrongTimer = 0;
   private readyLabelsShown = false;
+  private lastCastEventId = 0;
   private phase: 'staging' | 'countdown' | 'active' = 'staging';
   private paused = false;
   private lastMultiplier = 1;
@@ -132,9 +156,9 @@ export class FightController {
     });
     this.readyGate = new BattleReadyGate(startPrompts, settings.acceptAnyOctave, 250);
 
-    const bh = battleHeight();
+    const metrics = fightLayoutMetrics(settings.showPiano);
     root.innerHTML = `
-      <div class="game dungeon-fight" style="--battle-h:${bh}px">
+      <div class="game dungeon-fight" style="--left-inset:${metrics.leftInset}px;--right-inset:${metrics.rightInset}px;--piano-h:${metrics.pianoH}px">
         <canvas class="score-canvas"></canvas>
         <canvas class="battle"></canvas>
         <div class="fight-hud">
@@ -155,6 +179,8 @@ export class FightController {
         </div>
         <div class="overlay countdown battle-countdown" data-battle-countdown>
           <div class="countdown-key-card">
+            <div class="countdown-monster-kicker">${def.tier === 'boss' ? `👑 BOSS · ${esc(def.name)}` : `⚔️ ${esc(def.name)}`}</div>
+            ${def.taunt ? `<div class="countdown-monster-taunt">“${esc(def.taunt)}”</div>` : ''}
             <div class="countdown-key-kicker">🎼 Key Signature &amp; Tempo · Lv ${musicInfo.rating}</div>
             <div class="countdown-key-title">${esc(keyInfo.title)}</div>
             <div class="countdown-key-notes">
@@ -227,7 +253,10 @@ export class FightController {
       showPiano: settings.showPiano,
       zoom: settings.zoom,
       pianoRange,
-      hudHeight: bh + 8,
+      hudHeight: metrics.hudTop,
+      leftInset: metrics.leftInset,
+      rightInset: metrics.rightInset,
+      monsterAccent: def.palette.accent,
       hideCanvasCountIn: true,
       fogNotes: true,
     };
@@ -239,8 +268,8 @@ export class FightController {
       monster,
       biome.theme,
       run.classId,
+      metrics.stageInsets,
     );
-    this.battle.intro(def.tier === 'boss' ? `BOSS: ${def.name}` : `A wild ${def.name} appears!`, def.taunt);
     app.audio.startBgm({
       key: generator.key,
       bpm: this.session.bpm,
@@ -339,9 +368,14 @@ export class FightController {
   };
 
   private readonly onResize = (): void => {
-    const bh = battleHeight();
-    this.el.game.style.setProperty('--battle-h', `${bh}px`);
-    this.renderOpts.hudHeight = bh + 8;
+    const metrics = fightLayoutMetrics(this.renderOpts.showPiano);
+    this.el.game.style.setProperty('--left-inset', `${metrics.leftInset}px`);
+    this.el.game.style.setProperty('--right-inset', `${metrics.rightInset}px`);
+    this.el.game.style.setProperty('--piano-h', `${metrics.pianoH}px`);
+    this.renderOpts.hudHeight = metrics.hudTop;
+    this.renderOpts.leftInset = metrics.leftInset;
+    this.renderOpts.rightInset = metrics.rightInset;
+    this.battle.setStageInsets(metrics.stageInsets);
     this.renderer.resize();
   };
 
@@ -458,6 +492,21 @@ export class FightController {
           this.phase = 'active';
           this.combat.update(dt);
         }
+      }
+    }
+    if (!this.paused && this.phase !== 'staging' && this.combat.outcome === null) {
+      const edgeBeat = this.renderer.rightEdgeBeat;
+      for (const state of this.session.events) {
+        const ev = state.event;
+        if (ev.id <= this.lastCastEventId) continue;
+        if (ev.beat > edgeBeat) break;
+        this.lastCastEventId = ev.id;
+        const clefY = ev.notes.every((n) => n.clef === 'bass')
+          ? 0.62
+          : ev.notes.every((n) => n.clef === 'treble')
+            ? 0.36
+            : 0.48;
+        this.battle.pulseCast(clefY);
       }
     }
     const visualDt = this.paused ? 0 : dt;
