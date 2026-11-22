@@ -53,15 +53,26 @@ import {
   rest,
   runBiome,
   runBoss,
+  runWorld,
   shopDiscountFor,
   usePotion,
   visitTreasure,
 } from '../dungeon/run';
+import {
+  WORLDS,
+  type WorldDef,
+  type WorldId,
+  cloneWorldBase,
+  isWorldId,
+  recommendedWorldId,
+  worldById,
+  worldIdForLegacyPreset,
+} from '../dungeon/worlds';
 import { achievementById } from '../game/achievements';
 import { noteWeakness } from '../game/mastery';
 import type { GameSpec } from '../game/modes';
 import type { SessionSummary } from '../game/summary';
-import { type DifficultySettings, PRESETS, cloneSettings, presetById } from '../music/difficulty';
+import { type DifficultySettings, difficultyRating } from '../music/difficulty';
 import { type NoteChoice, NoteChoiceController, type NotePrompt, pickPromptNotes } from '../music/notePrompt';
 import { createRng, randomSeed } from '../music/rng';
 import { type KeySignature, keyByName, midiLabel } from '../music/theory';
@@ -221,8 +232,9 @@ export function renderDungeon(app: App, summary?: RunSummary): void {
 }
 
 function renderSummary(app: App, summary: RunSummary): void {
+  const world = runWorld(summary);
   app.audio.startBgm({
-    key: keyByName(presetById(summary.presetId).settings.keys[0] ?? 'C'),
+    key: keyByName(world.base.keys[0] ?? 'C'),
     bpm: 66,
     style: 'explore',
   });
@@ -234,17 +246,23 @@ function renderSummary(app: App, summary: RunSummary): void {
         : '🏃 Run abandoned';
   const subtitle =
     summary.outcome === 'victory'
-      ? 'You conquered all three floors of the Dungeon of Discord!'
+      ? `You conquered World ${world.index} · ${world.name}!`
       : summary.outcome === 'defeat'
-        ? `Defeated on Floor ${summary.floorReached} (${presetById(summary.presetId).name} reading).`
-        : `Retreated on Floor ${summary.floorReached}.`;
+        ? `Defeated on Act ${summary.floorReached} in World ${world.index} (${world.name}).`
+        : `Retreated on Act ${summary.floorReached} in World ${world.index} (${world.name}).`;
+  const unlockedWorld = summary.unlockedWorldId ? worldById(summary.unlockedWorldId) : null;
 
   app.screen.innerHTML = `
     <div class="dungeon-summary">
       <section class="results-head${summary.outcome === 'defeat' ? ' failed' : ' dungeon-victory-head'}">
-        <div class="verdict">Dungeon Run Complete</div>
+        <div class="verdict">World ${world.index} · ${esc(world.name)}</div>
         <h1>${heading}</h1>
         <p class="muted">${esc(subtitle)}</p>
+        ${
+          unlockedWorld
+            ? `<div class="world-unlock-banner">${unlockedWorld.icon} <b>World ${unlockedWorld.index} Unlocked:</b> ${esc(unlockedWorld.name)} (${esc(unlockedWorld.concept)})</div>`
+            : ''
+        }
         ${
           summary.biomesVisited?.length
             ? `<div class="biome-trail">${summary.biomesVisited
@@ -297,11 +315,10 @@ function renderSummary(app: App, summary: RunSummary): void {
   $(app.screen, '[data-home]').addEventListener('click', goHome);
   $(app.screen, '[data-camp]').addEventListener('click', goCamp);
 
-  const preset = presetById(summary.presetId);
   mountNoteChoices(
     app,
     app.screen,
-    preset.settings,
+    world.base,
     [
       { key: 'home', onSelect: goHome },
       { key: 'camp', onSelect: goCamp },
@@ -542,6 +559,19 @@ function renderCampTabContent(app: App, resonance: ReturnType<typeof computeReso
       .join('')}`;
 }
 
+function describeWorldBand(w: WorldDef): string {
+  const keys =
+    w.base.keys.length === 1
+      ? 'C Major only'
+      : w.base.keys.length <= 3
+        ? w.base.keys.join(' / ')
+        : `Up to ${Math.max(...w.base.keys.map((k) => Math.abs(keyByName(k).fifths)))}♯/♭`;
+  const rhythm = ['Quarter notes', 'Halves & quarters', 'Up to 8th notes', 'Up to dotted rhythms'][w.base.rhythm];
+  const harmony = w.base.maxChordSize >= 3 ? 'Triads' : w.base.maxChordSize >= 2 ? '2-note chords' : 'Single notes';
+  const hands = w.base.handsTogether > 0 ? `${Math.round(w.base.handsTogether * 100)}% hands together` : 'One hand at a time';
+  return `🎼 ${keys} · ⏱ ${w.base.bpm}–${w.base.bpm + w.ramp.bpm} BPM · ${rhythm} · ${harmony} · ${hands} · Lv ${difficultyRating(w.base)}`;
+}
+
 function renderCamp(app: App): void {
   const meta = app.profile.dungeon;
   const stats = meta.stats;
@@ -560,9 +590,19 @@ function renderCamp(app: App): void {
     app.save();
   }
 
-  const selectedPreset = presetById(meta.presetId);
+  const unlockedSet = new Set<WorldId>(meta.unlockedWorlds?.length ? meta.unlockedWorlds : ['w1', 'w2', 'w3']);
+  let selectedId: WorldId = meta.selectedWorldId && isWorldId(meta.selectedWorldId)
+    ? meta.selectedWorldId
+    : worldIdForLegacyPreset(meta.presetId);
+  if (!unlockedSet.has(selectedId)) selectedId = 'w1';
+  meta.selectedWorldId = selectedId;
+
+  const selectedWorld = worldById(selectedId);
+  const clearedWorlds = meta.clearedWorlds ?? {};
+  const recommendedId = recommendedWorldId([...unlockedSet], clearedWorlds, app.profile.noteStats);
+
   app.audio.startBgm({
-    key: keyByName(selectedPreset.settings.keys[0] ?? 'C'),
+    key: keyByName(selectedWorld.base.keys[0] ?? 'C'),
     bpm: 70,
     style: 'explore',
   });
@@ -588,12 +628,54 @@ function renderCamp(app: App): void {
       </div>
     </div>
 
+    <section class="card world-select-card">
+      <div class="world-select-head">
+        <div>
+          <div class="section-label" style="margin:0 0 2px">Select World · Reading Difficulty Layer</div>
+          <p class="muted" style="font-size:13px;margin:0">Each World sets the sheet-music level across your run. Acts escalate combat pressure; Worlds match your reading skill.</p>
+        </div>
+        <span class="pill">World ${selectedWorld.index} / ${WORLDS.length} · ×${selectedWorld.crystalMult} 💎</span>
+      </div>
+      <div class="world-grid">
+        ${WORLDS.map((w) => {
+          const unlocked = unlockedSet.has(w.id);
+          const selected = w.id === selectedWorld.id;
+          const clears = clearedWorlds[w.id] ?? 0;
+          const isRec = w.id === recommendedId;
+          return `<button class="world-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}" data-world="${w.id}" ${unlocked ? '' : 'disabled'} title="${esc(w.blurb)}">
+            <div class="world-card-top">
+              <span class="world-num">W${w.index}</span>
+              <span class="world-icon">${w.icon}</span>
+              <span class="world-mult">×${w.crystalMult} 💎</span>
+            </div>
+            <div class="world-card-name">${esc(w.name)}</div>
+            <div class="world-card-concept">${esc(w.concept)}</div>
+            <div class="world-card-meta">
+              ${
+                !unlocked
+                  ? `<span class="world-lock-badge">🔒 Beat W${w.index - 1}</span>`
+                  : clears > 0
+                    ? `<span class="world-clear-badge">🏆 ×${clears}</span>`
+                    : isRec
+                      ? '<span class="world-rec-badge">✨ Recommended</span>'
+                      : '<span class="world-open-badge">Ready</span>'
+              }
+            </div>
+          </button>`;
+        }).join('')}
+      </div>
+      <div class="world-band-summary">
+        <b>${selectedWorld.icon} World ${selectedWorld.index} — ${esc(selectedWorld.name)}:</b> ${esc(selectedWorld.blurb)}
+        <div class="muted" style="font-size:12px;margin-top:4px">${esc(describeWorldBand(selectedWorld))}</div>
+      </div>
+    </section>
+
     <section class="card dungeon-camp-hero">
       <div class="camp-hero-left">
         <canvas class="class-portrait" width="88" height="88" data-hero-portrait></canvas>
         <div>
           <div class="camp-class-kicker">${activeClass.icon} ${esc(activeClass.name)} · ❤️ ${startHp} Starting HP</div>
-          <h2>Descend with your keyboard</h2>
+          <h2>Descend into World ${selectedWorld.index}: ${esc(selectedWorld.name)}</h2>
           <p class="muted" style="font-size:14px">${esc(activeClass.passiveName)}: ${esc(activeClass.passiveDesc)}</p>
           <div class="resonance-summary">
             <b>Sight-Reading Resonance:</b> ${resonance.masteredNotes} mastered notes (+${resonance.damageBonusPct}% DMG) · Lv ${resonance.level} (+${resonance.hpBonus} HP) · ${resonance.campaignStars}★ (+${resonance.crystalBonusPct}% Crystals)
@@ -601,15 +683,7 @@ function renderCamp(app: App): void {
         </div>
       </div>
       <div class="camp-controls">
-        <div class="section-label" style="margin:0 0 8px">Sheet music difficulty</div>
-        <div class="chips">
-          ${PRESETS.map(
-            (p) =>
-              `<button class="chip${p.id === meta.presetId ? ' selected' : ''}" data-preset="${p.id}" title="${esc(p.blurb)}">${p.icon} ${esc(p.name)}</button>`,
-          ).join('')}
-        </div>
-        <div class="muted" style="font-size:13px;margin-top:8px">${esc(selectedPreset.blurb)}</div>
-        <div class="section-label" style="margin:12px 0 6px">Act I Starting Biome</div>
+        <div class="section-label" style="margin:0 0 6px">Act I Starting Biome</div>
         <div class="chips biome-chips">
           <button class="chip${selectedStart === 'random' ? ' selected' : ''}" data-start-biome="random" title="Roll either Catacombs or Sunken Conservatory">🎲 Random</button>
           ${act0Biomes
@@ -628,7 +702,7 @@ function renderCamp(app: App): void {
           })()}
         </div>
         <button class="btn primary big note-btn" data-descend style="margin-top:14px;width:100%">
-          <span>⚔️ Descend into the Dungeon</span>
+          <span>⚔️ Descend · W${selectedWorld.index} ${esc(selectedWorld.name)}</span>
           <canvas class="mini-staff" width="96" height="64" data-mini-staff="descend"></canvas>
         </button>
         <div class="midi-feedback muted" data-midi-feedback style="margin-top:6px">Play the note or press the sustain pedal to descend</div>
@@ -701,12 +775,11 @@ function renderCamp(app: App): void {
   }
 
   const descend = () => {
-    const preset = presetById(meta.presetId);
-    const baseSettings = cloneSettings(preset.settings);
+    const baseSettings = cloneWorldBase(selectedWorld);
     baseSettings.keyboardRange = app.effectiveKeyboardRange();
     meta.activeRun = createRun(
       randomSeed(),
-      preset.id,
+      selectedWorld.id,
       baseSettings,
       meta,
       Date.now(),
@@ -718,9 +791,12 @@ function renderCamp(app: App): void {
   };
 
   $(app.screen, '[data-back]').addEventListener('click', () => app.show('home'));
-  for (const btn of $$(app.screen, '[data-preset]')) {
+  for (const btn of $$(app.screen, '[data-world]')) {
     btn.addEventListener('click', () => {
-      meta.presetId = btn.dataset.preset!;
+      const id = btn.dataset.world as WorldId;
+      if (!unlockedSet.has(id)) return;
+      meta.selectedWorldId = id;
+      meta.presetId = id;
       app.save();
       renderDungeon(app);
     });
@@ -794,7 +870,7 @@ function renderCamp(app: App): void {
     });
   }
 
-  mountNoteChoices(app, app.screen, selectedPreset.settings, [{ key: 'descend', onSelect: descend }], {
+  mountNoteChoices(app, app.screen, selectedWorld.base, [{ key: 'descend', onSelect: descend }], {
     onPedal: descend,
   });
 }
@@ -823,6 +899,7 @@ function nodeDetail(run: RunState, node: MapNode): { title: string; detail: stri
 
 function renderActiveRun(app: App, run: RunState): void {
   run.difficulty.keyboardRange = app.effectiveKeyboardRange();
+  const world = runWorld(run);
   const biome = runBiome(run);
   const boss = runBoss(run);
   const hero = run.hero;
@@ -836,7 +913,7 @@ function renderActiveRun(app: App, run: RunState): void {
   app.screen.innerHTML = `
     <div class="screen-title">
       <button class="back" data-home>← Home</button>
-      <h1>Act ${run.floor + 1} / ${FLOOR_COUNT} · ${biome.icon} ${esc(biome.name)}</h1>
+      <h1>${world.icon} W${world.index} · ${esc(world.name)} — Act ${run.floor + 1} / ${FLOOR_COUNT} · ${biome.icon} ${esc(biome.name)}</h1>
       <button class="btn danger" data-abandon style="margin-left:auto">Abandon run</button>
     </div>
 
@@ -1616,7 +1693,7 @@ function unlockMetaAchievements(app: App): void {
     kind: 'dungeon',
     title: 'Dungeon',
     subtitle: '',
-    difficulty: presetById('beginner').settings,
+    difficulty: worldById('w1').base,
     mode: 'wait',
     bars: null,
     useHealth: false,

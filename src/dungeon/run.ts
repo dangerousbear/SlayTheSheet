@@ -8,7 +8,7 @@ import {
 } from '../music/difficulty';
 import { clampDifficultyToKeyboard } from '../music/keyboardRange';
 import { type Rng, createRng } from '../music/rng';
-import { d, keyByName, keysUpTo, pitchFromDiatonic, pitchLabel } from '../music/theory';
+import { d, keyByName, pitchFromDiatonic, pitchLabel } from '../music/theory';
 import { type HeroClassId, heroClassById } from './classes';
 import { eventById, eventsForBiome } from './events';
 import { type DungeonProfile, recordDiscoveredRelic, recordVisitedBiome } from './meta';
@@ -23,6 +23,14 @@ import {
 } from './monsters';
 import { BOSS_RELICS, type RelicId, STANDARD_RELICS, relicById } from './relics';
 import { type ResonanceInfo, ZERO_RESONANCE } from './resonance';
+import {
+  type WorldDef,
+  type WorldId,
+  isWorldId,
+  nextWorldId,
+  worldById,
+  worldIdForLegacyPreset,
+} from './worlds';
 
 export type NodeType = 'fight' | 'elite' | 'event' | 'treasure' | 'rest' | 'shop' | 'boss';
 
@@ -80,6 +88,7 @@ export interface ActiveEvent {
 export interface RunState {
   seed: number;
   presetId: string;
+  worldId?: WorldId;
   classId?: HeroClassId;
   relicPool?: RelicId[];
   difficulty: DifficultySettings;
@@ -104,6 +113,8 @@ export interface RunSummary {
   crystals: number;
   relics: RelicId[];
   presetId: string;
+  worldId?: WorldId;
+  unlockedWorldId?: WorldId;
   biomesVisited?: BiomeId[];
 }
 
@@ -118,13 +129,9 @@ export const MAX_POTIONS = 3;
 export const POTION_PRICE = 25;
 export const BASE_HERO_HP = 100;
 
-const PRESET_TIMER_FACTOR: Record<string, number> = {
-  beginner: 1.45,
-  easy: 1.25,
-  medium: 1.0,
-  hard: 0.95,
-  virtuoso: 0.9,
-};
+export function runWorld(run: Pick<RunState, 'worldId' | 'presetId'>): WorldDef {
+  return worldById(run.worldId ?? worldIdForLegacyPreset(run.presetId));
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
@@ -319,6 +326,7 @@ export function createRun(
   return {
     seed,
     presetId,
+    worldId: isWorldId(presetId) ? presetId : worldIdForLegacyPreset(presetId),
     classId: cls.id,
     relicPool,
     difficulty: cloneSettings(difficulty),
@@ -374,7 +382,7 @@ export function reachableFrom(run: RunState, startNodeId: string): Set<string> {
 }
 
 export function timerScaleFor(run: RunState, settings: Settings, meta: DungeonProfile): number {
-  const presetFactor = PRESET_TIMER_FACTOR[run.presetId] ?? 1;
+  const worldFactor = runWorld(run).timerFactor;
   const classFactor = heroClassById(run.classId).id === 'guardian' ? 1.15 : 1;
   const relicFactor = run.hero.relics.includes('hourglass') ? 1.15 : 1;
   const crownFactor = run.hero.relics.includes('sovereignCrown') ? 1.15 : 1;
@@ -382,7 +390,7 @@ export function timerScaleFor(run: RunState, settings: Settings, meta: DungeonPr
   const biomeFactor = biomeId === 'conservatory' ? 1.1 : biomeId === 'clockwork' ? 0.92 : 1;
   const upgradeFactor = 1 + 0.05 * meta.upgrades.patience;
   return (
-    presetFactor * classFactor * settings.timingLeniency * relicFactor * crownFactor * biomeFactor * upgradeFactor
+    worldFactor * classFactor * settings.timingLeniency * relicFactor * crownFactor * biomeFactor * upgradeFactor
   );
 }
 
@@ -432,79 +440,55 @@ export function fightDepth(run: RunState, node: Pick<MapNode, 'row' | 'type'>): 
 
 export function fightDifficulty(run: RunState, node: MapNode): DifficultySettings {
   const s = cloneSettings(run.difficulty);
+  const world = runWorld(run);
   if (run.presetId !== 'custom' && s.clefMode !== 'grand') {
     s.clefMode = 'grand';
   }
-  if (run.presetId === 'beginner' && s.bpm > 48) {
-    s.bpm = 48;
-  }
   const depth = fightDepth(run, node);
+  const progress = clamp(depth / 40, 0, 1);
 
-  // 1. Expand treble & bass note ranges gradually toward ledger-line spans
-  const downSteps = Math.min(5, Math.floor(depth / 7));
-  const upSteps = Math.min(10, Math.floor(depth / 4));
+  // 1. Keep range changes bounded within the selected World's band
+  const downSteps = Math.round(world.ramp.downSteps * progress);
+  const upSteps = Math.round(world.ramp.upSteps * progress);
   s.trebleRange = [Math.max(d('F3'), s.trebleRange[0] - downSteps), Math.min(d('A6'), s.trebleRange[1] + upSteps)];
   s.bassRange = [Math.max(d('A1'), s.bassRange[0] - downSteps), Math.min(d('A4'), s.bassRange[1] + upSteps)];
 
-  // 2. Introduce key signatures starting in Act II; favor non-C keys deeper in Act II Boss / Act III
-  const baseFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
-  const extraFifths =
-    run.floor === 0
-      ? 0
-      : depth >= 33
-        ? 4
-        : depth >= 24
-          ? 3
-          : depth >= 20
-            ? 2
-            : 1;
-  if (extraFifths > 0) {
-    const allKeys = keysUpTo(Math.min(7, baseFifths + extraFifths));
-    if ((run.floor >= 2 || (run.floor === 1 && node.type === 'boss')) && allKeys.length > 1) {
-      s.keys = allKeys.filter((k) => k !== 'C');
-    } else {
-      s.keys = allKeys;
-    }
+  // 2. Keep key signatures inside the World's taught curriculum (optionally filter C late in sharp/flat worlds)
+  if (world.ramp.dropCInLateActs && (run.floor >= 2 || (run.floor === 1 && node.type === 'boss')) && s.keys.length > 1) {
+    s.keys = s.keys.filter((k) => k !== 'C');
   }
 
-  // 3. Stagger rhythm complexity (quarters -> halves in Act I -> eighths in Act II -> dotted in Act III)
-  const rhythmGain =
-    run.floor >= 2 && depth >= 28 ? 3 : run.floor >= 1 && depth >= 18 ? 2 : depth >= 6 ? 1 : 0;
-  s.rhythm = Math.min(3, s.rhythm + rhythmGain) as RhythmLevel;
+  // 3. Keep rhythm level anchored to the World (no sudden eighth/dotted jumps mid-run)
+  // 4. Gentle melodic leap progression
+  s.maxLeap = Math.min(9, s.maxLeap + Math.round(world.ramp.maxLeap * progress));
 
-  // 4. Melodic leaps
-  const leapGain = Math.floor(depth / 6) + (node.type === 'boss' ? 1 : 0);
-  s.maxLeap = Math.min(9, s.maxLeap + leapGain);
-
-  // 5. Chromatic accidentals (introduce near the end of Act I)
-  const accGain =
-    depth >= 12 ? (depth - 10) * 0.005 + (node.type === 'boss' ? 0.03 : node.type === 'elite' ? 0.02 : 0) : 0;
-  s.accidentalChance = Math.min(0.32, Number((s.accidentalChance + accGain).toFixed(3)));
-
-  // 6. Harmonic chords (2-note chords from depth >= 14; triads later)
-  if (depth >= 14) {
-    s.maxChordSize = Math.max(s.maxChordSize, 2) as 1 | 2 | 3;
-  }
-  if (depth >= 26 || (depth >= 18 && run.difficulty.maxChordSize >= 2)) {
-    s.maxChordSize = Math.max(s.maxChordSize, 3) as 1 | 2 | 3;
-  }
-  if (s.maxChordSize > 1 && depth >= 14) {
-    const chordGain = (depth - 12) * 0.008 + (node.type === 'boss' ? 0.05 : node.type === 'elite' ? 0.03 : 0);
-    s.chordChance = Math.min(0.5, Number((s.chordChance + chordGain).toFixed(3)));
+  // 5. Bounded accidental growth
+  if (world.ramp.accidentalChance > 0) {
+    s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + world.ramp.accidentalChance * progress).toFixed(3)));
   }
 
-  // 7. Two-hand coordination on Grand Staff (starts in Act II+)
-  if (s.clefMode === 'grand' && run.floor >= 1 && depth >= 15) {
-    const htGain = (depth - 13) * 0.009 + (node.type === 'boss' ? 0.05 : 0);
-    s.handsTogether = Math.min(0.75, Number((s.handsTogether + htGain).toFixed(3)));
+  // 6. Chord density growth (only if this World teaches chords)
+  if (s.maxChordSize > 1 && world.ramp.chordChance > 0) {
+    s.chordChance = Math.min(0.55, Number((s.chordChance + world.ramp.chordChance * progress).toFixed(3)));
   }
 
-  // 8. Gentle tempo climb across the spire
-  s.bpm = Math.min(120, Math.round(s.bpm + depth * 0.45));
+  // 7. Two-hand coordination growth (only if this World teaches hands together)
+  if (s.clefMode === 'grand' && world.ramp.handsTogether > 0) {
+    s.handsTogether = Math.min(0.75, Number((s.handsTogether + world.ramp.handsTogether * progress).toFixed(3)));
+  }
 
-  // 9. Astral Spire biome challenge aura
+  // 8. Grace-note growth (only if this World introduces grace notes)
+  if (world.ramp.graceChance) {
+    s.graceChance = Math.min(0.45, Number(((s.graceChance ?? 0) + world.ramp.graceChance * progress).toFixed(3)));
+  }
+
+  // 9. Small BPM climb across the 3 acts
+  s.bpm = Math.min(126, Math.round(s.bpm + world.ramp.bpm * progress));
+
+  // 10. Astral Spire biome challenge aura (gentle within the World's band)
   if (runBiome(run).id === 'astral') {
-    s.accidentalChance = Math.min(0.35, Number((s.accidentalChance + 0.05).toFixed(3)));
+    const astralAcc = world.index >= 3 ? 0.03 : 0.02;
+    s.accidentalChance = Math.min(0.38, Number((s.accidentalChance + astralAcc).toFixed(3)));
     s.maxLeap = Math.min(9, s.maxLeap + 1);
   }
   return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
@@ -515,62 +499,74 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   const m = monster.music;
   if (!m) return s;
 
-  const beginnerAct1 = run.presetId === 'beginner' && run.floor === 0;
+  const world = runWorld(run);
+  const worldMaxFifths = world.base.keys.length
+    ? Math.max(0, ...world.base.keys.map((k) => Math.abs(keyByName(k).fifths)))
+    : 0;
 
-  // 1. Monster preferred key signatures start in Act II (keep Act I in the player's base keys)
-  if (run.floor >= 1 && m.keys && m.keys.length > 0) {
-    const baseFifths = run.difficulty.keys.length
-      ? Math.max(0, ...run.difficulty.keys.map((k) => Math.abs(keyByName(k).fifths)))
-      : 0;
-    const roomMaxFifths = s.keys.length ? Math.max(0, ...s.keys.map((k) => Math.abs(keyByName(k).fifths))) : 0;
-    const ceiling = Math.min(7, Math.max(baseFifths + 1, roomMaxFifths + 1));
-    const allowed = m.keys.filter((k) => Math.abs(keyByName(k).fifths) <= ceiling);
+  // 1. Key signatures stay strictly within the World's taught keys
+  if (worldMaxFifths > 0 && m.keys && m.keys.length > 0) {
+    const allowed = m.keys.filter((k) => Math.abs(keyByName(k).fifths) <= worldMaxFifths);
     if (allowed.length > 0) {
       s.keys = allowed;
-    } else {
-      const sorted = [...m.keys].sort((a, b) => Math.abs(keyByName(a).fifths) - Math.abs(keyByName(b).fifths));
-      s.keys = [sorted[0]];
     }
   }
 
-  // 2. Monster tempo personality (BPM multiplier + flat offset; slow brutish monsters dip down to 38 BPM)
+  // 2. Monster tempo trade-off bounded near the room's BPM
   const scaledBpm = Math.round(s.bpm * (m.bpmMult ?? 1) + (m.bpmDelta ?? 0));
-  s.bpm = clamp(scaledBpm, 38, beginnerAct1 ? 66 : 136);
+  const minBpm = Math.max(38, s.bpm - 14);
+  const maxBpm = world.index === 1 ? Math.min(64, s.bpm + 12) : Math.min(134, s.bpm + 16);
+  s.bpm = clamp(scaledBpm, minBpm, maxBpm);
 
-  // 3. Harmonic chords (or single-note focus via chordCap)
-  if (m.maxChordSize !== undefined) {
-    const cap = beginnerAct1 ? Math.min(2, m.maxChordSize) : m.maxChordSize;
-    s.maxChordSize = Math.max(s.maxChordSize, cap) as 1 | 2 | 3;
-  }
-  if (m.chordChance !== undefined) {
-    if (s.maxChordSize < 2) s.maxChordSize = 2;
-    const targetChord = beginnerAct1 ? Math.min(0.28, m.chordChance * 0.8) : m.chordChance;
-    s.chordChance = Math.min(0.65, Number(Math.max(s.chordChance, targetChord).toFixed(3)));
-  }
-  if (m.chordCap !== undefined) {
-    s.maxChordSize = Math.min(s.maxChordSize, m.chordCap) as 1 | 2 | 3;
-    if (s.maxChordSize === 1) s.chordChance = 0;
+  // 3. Harmonic chords bounded by World tier (slow brutish monsters trade speed for light 2-note chords in W2–W3)
+  if (world.index === 1) {
+    s.maxChordSize = 1;
+    s.chordChance = 0;
+  } else if (world.index <= 3) {
+    const slowBrute = (m.bpmMult ?? 1) < 1 && (m.chordChance ?? 0) > 0 && m.chordCap !== 1;
+    if (slowBrute) {
+      s.maxChordSize = 2;
+      s.chordChance = Math.min(0.24, Number((m.chordChance! * 0.7).toFixed(3)));
+    }
+  } else {
+    const worldMaxChord = world.index >= 7 ? 3 : 2;
+    if (m.maxChordSize !== undefined) {
+      s.maxChordSize = Math.max(s.maxChordSize, Math.min(worldMaxChord, m.maxChordSize)) as 1 | 2 | 3;
+    }
+    if (m.chordChance !== undefined) {
+      if (s.maxChordSize < 2) s.maxChordSize = 2;
+      s.chordChance = Math.min(0.6, Number(Math.max(s.chordChance, m.chordChance).toFixed(3)));
+    }
+    if (m.chordCap !== undefined) {
+      s.maxChordSize = Math.min(s.maxChordSize, m.chordCap) as 1 | 2 | 3;
+      if (s.maxChordSize === 1) s.chordChance = 0;
+    }
   }
 
-  // 4. Ornamental grace notes
-  if (m.graceChance !== undefined) {
-    const g = beginnerAct1 ? m.graceChance * 0.55 : m.graceChance;
-    s.graceChance = Math.min(0.55, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
+  // 4. Ornamental grace notes (off in W1, light in W2–W3, full in W4+)
+  if (world.index >= 2 && m.graceChance !== undefined) {
+    const scale = world.index <= 3 ? 0.55 : 1;
+    const g = m.graceChance * scale;
+    s.graceChance = Math.min(0.5, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
   }
 
-  // 5. Accidentals, rhythms (no eighths in Beginner Act I), leaps & hand coordination
+  // 5. Accidentals bounded tightly in C-major worlds (W1–W2)
   if (m.accidentalBonus) {
-    const bonus = beginnerAct1 ? m.accidentalBonus * 0.65 : m.accidentalBonus;
-    s.accidentalChance = Math.min(0.4, Number((s.accidentalChance + bonus).toFixed(3)));
+    const factor = world.index <= 2 ? 0.45 : 1;
+    const cap = world.index <= 2 ? 0.12 : 0.38;
+    s.accidentalChance = Math.min(cap, Number((s.accidentalChance + m.accidentalBonus * factor).toFixed(3)));
   }
-  if (m.minRhythm !== undefined) {
-    const rhythmCap = beginnerAct1 ? Math.min(1, s.rhythm + 1) : s.rhythm + 1;
-    s.rhythm = Math.max(s.rhythm, Math.min(m.minRhythm, rhythmCap)) as RhythmLevel;
-  }
+
+  // 6. Monster rhythm flavor (may simplify or stylize, never exceeds World's rhythm tier)
   if (m.maxRhythm !== undefined) s.rhythm = Math.min(s.rhythm, m.maxRhythm) as RhythmLevel;
   if (m.rhythmStyle) s.rhythmStyle = m.rhythmStyle;
-  if (m.leapDelta) s.maxLeap = clamp(s.maxLeap + m.leapDelta, 2, 10);
-  if (m.handsTogetherBonus && s.clefMode === 'grand' && !beginnerAct1) {
+
+  // 7. Melodic leaps & two-hand coordination within the World's budget
+  if (m.leapDelta) {
+    const maxLeapCap = world.index <= 2 ? Math.min(6, world.base.maxLeap + 2) : 9;
+    s.maxLeap = clamp(s.maxLeap + m.leapDelta, 2, maxLeapCap);
+  }
+  if (m.handsTogetherBonus && s.clefMode === 'grand' && world.base.handsTogether > 0) {
     s.handsTogether = Math.min(0.85, Number((s.handsTogether + m.handsTogetherBonus).toFixed(3)));
   }
   if (m.handBias) s.handBias = m.handBias;
@@ -879,12 +875,24 @@ export function endRun(
   outcome: 'victory' | 'defeat' | 'abandoned',
   resonance: ResonanceInfo = ZERO_RESONANCE,
 ): RunSummary {
+  const world = runWorld(run);
   const baseCrystals =
     run.kills.normal * 1 + run.kills.elite * 3 + run.kills.boss * 10 + run.floor * 5 + (outcome === 'victory' ? 25 : 0);
-  const crystals = Math.round(baseCrystals * (1 + resonance.crystalBonusPct / 100));
+  const crystals = Math.round(baseCrystals * world.crystalMult * (1 + resonance.crystalBonusPct / 100));
   meta.crystals += crystals;
   meta.stats.runs++;
-  if (outcome === 'victory') meta.stats.victories++;
+  let unlockedWorldId: WorldId | undefined;
+  if (outcome === 'victory') {
+    meta.stats.victories++;
+    meta.clearedWorlds ??= {};
+    meta.clearedWorlds[world.id] = (meta.clearedWorlds[world.id] ?? 0) + 1;
+    const nextId = nextWorldId(world.id);
+    meta.unlockedWorlds ??= ['w1', 'w2', 'w3'];
+    if (nextId && !meta.unlockedWorlds.includes(nextId)) {
+      meta.unlockedWorlds.push(nextId);
+      unlockedWorldId = nextId;
+    }
+  }
   meta.stats.bestFloor = Math.max(meta.stats.bestFloor, run.floor + 1);
   meta.activeRun = null;
   return {
@@ -894,6 +902,8 @@ export function endRun(
     crystals,
     relics: [...run.hero.relics],
     presetId: run.presetId,
+    worldId: world.id,
+    unlockedWorldId,
     biomesVisited: [...(run.biomesVisited ?? [runBiome(run).id])],
   };
 }

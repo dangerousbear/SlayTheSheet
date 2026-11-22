@@ -26,8 +26,10 @@ import {
   rest,
   runBiome,
   runBoss,
+  runWorld,
   timerScaleFor,
 } from './run';
+import { cloneWorldBase, worldById } from './worlds';
 
 function source(entries: [number, number, ...number[]][]): MusicSource {
   const events: NoteEvent[] = entries.map(([beat, duration, ...midis], i) => ({
@@ -294,11 +296,11 @@ describe('Biome Auras, Boss Relics, Act Portals & Backward-Compatible Saves', ()
     expect(cFung.monsterHp).toBe(40 + Math.max(1, Math.round(60 * 0.04)));
     cFung.destroy();
 
-    // Astral fightDifficulty sharpens challenge
+    // Astral fightDifficulty sharpens challenge gently within the World band
     run.biomeId = 'astral';
     const baseDiff = run.difficulty;
     const astDiff = fightDifficulty(run, run.map.rows[0][0]);
-    expect(astDiff.accidentalChance).toBe(Math.min(0.35, baseDiff.accidentalChance + 0.05));
+    expect(astDiff.accidentalChance).toBe(Math.min(0.38, baseDiff.accidentalChance + 0.02));
     expect(astDiff.maxLeap).toBe(Math.min(9, baseDiff.maxLeap + 1));
 
     // Clockwork +25% Perfect Fury charge
@@ -382,17 +384,18 @@ describe('Biome Auras, Boss Relics, Act Portals & Backward-Compatible Saves', ()
 });
 
 describe('Progressive Sheet Music Difficulty Escalation', () => {
-  it('escalates range, keys, rhythm, leaps, accidentals, chords, and prompt notes cleanly from Act 1 Row 0 to Act 3 Boss', () => {
+  it('keeps each World inside a narrow reading band across Act 1–3 while allowing World selection and monster budget trade-offs', () => {
     const meta = createDungeonProfile();
-    const run = createRun(42, 'beginner', presetById('beginner').settings, meta);
-    run.biomeId = 'catacombs';
-
     const span = (r: [number, number]) => r[1] - r[0] + 1;
 
-    // Act 1 Row 0 fight matches base Beginner
-    const row0Node = { ...run.map.rows[0][0], row: 0, type: 'fight' as const };
-    expect(fightDepth(run, row0Node)).toBe(0);
-    const d0 = fightDifficulty(run, row0Node);
+    // World 1 (First Notes): Act 1 Row 0 -> Act 3 Boss stays C major, single quarter notes, gentle BPM & leap growth
+    const w1Run = createRun(42, 'w1', cloneWorldBase(worldById('w1')), meta);
+    w1Run.biomeId = 'catacombs';
+    expect(runWorld(w1Run).id).toBe('w1');
+
+    const row0Node = { ...w1Run.map.rows[0][0], row: 0, type: 'fight' as const };
+    expect(fightDepth(w1Run, row0Node)).toBe(0);
+    const d0 = fightDifficulty(w1Run, row0Node);
     const m0 = describeFightMusic(d0);
     expect(span(d0.trebleRange)).toBe(5); // C4-G4
     expect(d0.keys).toEqual(['C']);
@@ -400,136 +403,75 @@ describe('Progressive Sheet Music Difficulty Escalation', () => {
     expect(d0.maxLeap).toBe(2);
     expect(d0.accidentalChance).toBe(0);
     expect(d0.maxChordSize).toBe(1);
-
-    // Late Act 1 (Row 8) expands range, leaps, and adds half/whole notes — still in C major
-    const lateAct1Node = { ...row0Node, row: 8, type: 'fight' as const };
-    expect(fightDepth(run, lateAct1Node)).toBe(8);
-    const d1Late = fightDifficulty(run, lateAct1Node);
-    const m1Late = describeFightMusic(d1Late);
-    expect(span(d1Late.trebleRange)).toBeGreaterThan(span(d0.trebleRange));
-    expect(d1Late.keys).toEqual(['C']);
-    expect(d1Late.rhythm).toBe(1);
-    expect(d1Late.maxLeap).toBeGreaterThan(d0.maxLeap);
-    expect(d1Late.handsTogether).toBe(0);
-    expect(m1Late.rating).toBeGreaterThan(m0.rating);
-
-    // Act 1 Boss introduces first accidentals & gentle 2-note chords, while keeping Act 1 in C major & single-hand
-    const bossAct1Node = { ...run.map.rows[run.map.rows.length - 1][0], row: 11, type: 'boss' as const };
-    const d1Boss = fightDifficulty(run, bossAct1Node);
-    const m1Boss = describeFightMusic(d1Boss);
-    expect(d1Boss.keys).toEqual(['C']);
-    expect(d1Boss.rhythm).toBe(1);
-    expect(d1Boss.accidentalChance).toBeGreaterThan(0);
-    expect(d1Boss.maxChordSize).toBe(2);
-    expect(d1Boss.chordChance).toBeGreaterThan(0);
-    expect(d1Boss.maxLeap).toBeGreaterThan(d1Late.maxLeap);
-    expect(m1Boss.rating).toBeGreaterThan(m1Late.rating);
-
-    // Act 2 mid unlocks key signatures, eighth notes, and two-hand coordination
-    run.floor = 1;
-    const midAct2Node = { ...row0Node, row: 6, type: 'fight' as const };
-    const d2Mid = fightDifficulty(run, midAct2Node);
-    const m2Mid = describeFightMusic(d2Mid);
-    expect(span(d2Mid.trebleRange)).toBeGreaterThan(span(d1Late.trebleRange));
-    expect(d2Mid.keys.length).toBeGreaterThan(1);
-    expect(d2Mid.rhythm).toBe(2);
-    expect(d2Mid.handsTogether).toBeGreaterThan(0);
-    expect(m2Mid.rating).toBeGreaterThan(m1Late.rating);
-
-    // Act 2 Boss escalates key signatures further and removes C major from the key pool
-    const bossAct2Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
-    const d2Boss = fightDifficulty(run, bossAct2Node);
-    expect(d2Boss.keys).not.toContain('C');
-
-    // Act 3 Boss reaches peak difficulty: triads, dotted rhythms, multiple sharps/flats, wide range
-    run.floor = 2;
-    const bossAct3Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
-    expect(fightDepth(run, bossAct3Node)).toBe(40);
-    const d3Boss = fightDifficulty(run, bossAct3Node);
-    const m3Boss = describeFightMusic(d3Boss);
-    expect(d3Boss.rhythm).toBe(3);
-    expect(d3Boss.maxChordSize).toBe(3);
-    expect(d3Boss.chordChance).toBeGreaterThan(d1Boss.chordChance);
-    expect(d3Boss.maxLeap).toBe(9);
-    expect(d3Boss.bpm).toBeGreaterThan(d0.bpm);
-    expect(m3Boss.rating).toBeGreaterThan(m2Mid.rating);
-    expect(m3Boss.rating).toBeGreaterThan(m1Boss.rating);
-
-    // pickPromptNotes produces valid unique prompt choices across every escalation tier
-    for (const d of [d0, d1Late, d1Boss, d2Mid, d3Boss]) {
-      expect(pickPromptNotes(d, 4, createRng(77))).toHaveLength(4);
-    }
-
-    // Grand staff preset also ramps handsTogether probability in Act 2+
-    const easyRun = createRun(43, 'easy', presetById('easy').settings, meta);
-    easyRun.floor = 1;
-    const dGrand = fightDifficulty(easyRun, { ...row0Node, row: 6, type: 'elite' });
-    expect(dGrand.handsTogether).toBeGreaterThan(presetById('easy').settings.handsTogether);
-
-    // Base Beginner Act I Row 0: C major, very slow (48 BPM), single quarter notes only
-    run.floor = 0;
     expect(d0.bpm).toBe(48);
-    expect(d0.keys).toEqual(['C']);
-    expect(d0.rhythm).toBe(0);
-    expect(d0.maxChordSize).toBe(1);
-    expect(d0.chordChance).toBe(0);
 
-    // Speed monster (Skeletal Drummer): faster single notes, stays in C major & capped <= 66 BPM in Act I
-    const dDrummer = monsterFightDifficulty(run, row0Node, monsterById('skeletal-drummer'));
-    expect(dDrummer.keys).toEqual(['C']);
-    expect(dDrummer.bpm).toBeGreaterThan(d0.bpm);
-    expect(dDrummer.bpm).toBeLessThanOrEqual(66);
-    expect(dDrummer.maxChordSize).toBe(1);
-    expect(dDrummer.chordChance).toBe(0);
-    expect(dDrummer.rhythm).toBe(0);
+    const bossAct1Node = { ...w1Run.map.rows[w1Run.map.rows.length - 1][0], row: 11, type: 'boss' as const };
+    const bossAct3Node = { ...bossAct1Node, row: 11, type: 'boss' as const };
+    w1Run.floor = 2;
+    expect(fightDepth(w1Run, bossAct3Node)).toBe(40);
+    const d1End = fightDifficulty(w1Run, bossAct3Node);
+    const m1End = describeFightMusic(d1End);
+    expect(d1End.keys).toEqual(['C']);
+    expect(d1End.rhythm).toBe(0);
+    expect(d1End.maxChordSize).toBe(1);
+    expect(d1End.handsTogether).toBe(0);
+    expect(m1End.rating - m0.rating).toBeGreaterThanOrEqual(1);
+    expect(m1End.rating - m0.rating).toBeLessThanOrEqual(6);
 
-    // Brutish chord monster (Crypt Bass Toad): slower tempo in exchange for gentle 2-note bass chords
-    const dToad = monsterFightDifficulty(run, row0Node, monsterById('crypt-toad'));
-    expect(dToad.keys).toEqual(['C']);
-    expect(dToad.bpm).toBeLessThan(d0.bpm);
-    expect(dToad.maxChordSize).toBe(2);
-    expect(dToad.chordChance).toBeGreaterThan(0);
-    expect(dToad.chordChance).toBeLessThanOrEqual(0.28);
-    expect(dToad.handBias).toBe('bass');
+    // Monster personalities in World 1 stay single-note C major with gentle tempo variation (<= 64 BPM)
+    w1Run.floor = 0;
+    const dDrummerW1 = monsterFightDifficulty(w1Run, row0Node, monsterById('skeletal-drummer'));
+    expect(dDrummerW1.keys).toEqual(['C']);
+    expect(dDrummerW1.bpm).toBeGreaterThan(d0.bpm);
+    expect(dDrummerW1.bpm).toBeLessThanOrEqual(64);
+    expect(dDrummerW1.maxChordSize).toBe(1);
 
-    // Flat Bat stays in C major with sneaky flat accidentals in Act I, then switches to flat key signatures in Act II
-    const dFlatBatAct1 = monsterFightDifficulty(run, row0Node, monsterById('flat-bat'));
-    expect(dFlatBatAct1.keys).toEqual(['C']);
-    expect(dFlatBatAct1.accidentalChance).toBeGreaterThan(0);
-    expect(dFlatBatAct1.maxChordSize).toBe(1);
-    expect(dFlatBatAct1.graceChance ?? 0).toBe(0);
-    expect(dFlatBatAct1.handBias).toBe('treble');
+    const dBatW1 = monsterFightDifficulty(w1Run, row0Node, monsterById('flat-bat'));
+    expect(dBatW1.keys).toEqual(['C']);
+    expect(dBatW1.accidentalChance).toBeLessThanOrEqual(0.12);
+    expect(dBatW1.maxChordSize).toBe(1);
 
-    run.floor = 1;
-    const dFlatBatAct2 = monsterFightDifficulty(run, midAct2Node, monsterById('flat-bat'));
-    expect(dFlatBatAct2.keys.some((k) => k === 'F')).toBe(true);
-    run.floor = 0;
+    // World 3 (New Keys): introduces 1#/1b keys & eighth notes, dropping C in late acts
+    const w3Run = createRun(43, 'w3', cloneWorldBase(worldById('w3')), meta);
+    w3Run.biomeId = 'catacombs';
+    const d3Start = fightDifficulty(w3Run, row0Node);
+    expect(d3Start.keys).toEqual(['C', 'G', 'F']);
+    expect(d3Start.rhythm).toBe(2);
+    w3Run.floor = 1;
+    const d3Act2Boss = fightDifficulty(w3Run, bossAct1Node);
+    expect(d3Act2Boss.keys).not.toContain('C');
+    expect(d3Act2Boss.keys).toEqual(['G', 'F']);
 
-    // Grace-note monster (Trill Jester): calm tempo, gentle grace notes, stays single-note
-    const dJester = monsterFightDifficulty(run, row0Node, monsterById('trill-imp'));
-    expect(dJester.keys).toEqual(['C']);
-    expect(dJester.bpm).toBeLessThanOrEqual(d0.bpm);
-    expect(dJester.graceChance).toBeGreaterThan(0);
-    expect(dJester.maxChordSize).toBe(1);
+    // Slow brutish Crypt Bass Toad in W3 trades speed for gentle 2-note bass chords
+    const dToadW3 = monsterFightDifficulty(w3Run, row0Node, monsterById('crypt-toad'));
+    expect(dToadW3.bpm).toBeLessThan(d3Start.bpm);
+    expect(dToadW3.maxChordSize).toBe(2);
+    expect(dToadW3.handBias).toBe('bass');
 
-    // Act 3 Obsidian Golem: slows tempo cleanly, uses 3-note bass chords, and respects 61-key clamp
-    run.floor = 2;
-    run.difficulty.keyboardRange = [36, 96];
-    const dGolem = monsterFightDifficulty(run, midAct2Node, monsterById('obsidian-golem'));
-    const dRoomAct3 = fightDifficulty(run, midAct2Node);
-    expect(dGolem.bpm).toBeLessThan(dRoomAct3.bpm);
-    expect(dGolem.maxChordSize).toBe(3);
-    expect(dGolem.chordChance).toBeGreaterThanOrEqual(0.55);
-    expect(dGolem.handBias).toBe('bass');
-    expect(dGolem.keyboardRange).toEqual([36, 96]);
+    // World 7 (Harmony): supports triads, dotted rhythms, up to 4#/4b, and respects 61-key clamp
+    const w7Run = createRun(44, 'w7', { ...cloneWorldBase(worldById('w7')), keyboardRange: [36, 96] }, meta);
+    w7Run.biomeId = 'catacombs';
+    w7Run.floor = 2;
+    const midAct3Node = { ...row0Node, row: 6, type: 'fight' as const };
+    const d7Room = fightDifficulty(w7Run, midAct3Node);
+    const d7Golem = monsterFightDifficulty(w7Run, midAct3Node, monsterById('obsidian-golem'));
+    expect(d7Room.rhythm).toBe(3);
+    expect(d7Golem.bpm).toBeLessThan(d7Room.bpm);
+    expect(d7Golem.maxChordSize).toBe(3);
+    expect(d7Golem.keyboardRange).toEqual([36, 96]);
 
-    // Grand Metronome carries tempoRamp, brisk single notes, and strict march rhythmStyle
+    // Grand Metronome carries tempoRamp and strict march rhythmStyle
     const metronome = monsterById('grand-metronome');
     expect(metronome.music?.tempoRamp).toBe(true);
-    const dMetronome = monsterFightDifficulty(run, bossAct1Node, metronome);
+    const dMetronome = monsterFightDifficulty(w3Run, bossAct1Node, metronome);
     expect(dMetronome.rhythmStyle).toBe('march');
     expect(dMetronome.maxChordSize).toBe(1);
     expect(dMetronome.chordChance).toBe(0);
+
+    // pickPromptNotes works cleanly across World tiers
+    for (const d of [d0, d1End, d3Start, d3Act2Boss, d7Room]) {
+      expect(pickPromptNotes(d, 4, createRng(77))).toHaveLength(4);
+    }
   });
 });
 

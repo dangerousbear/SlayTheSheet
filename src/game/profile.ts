@@ -1,4 +1,10 @@
 import { type DungeonProfile, createDungeonProfile } from '../dungeon/meta';
+import {
+  INITIAL_UNLOCKED_WORLDS,
+  isWorldId,
+  worldIdForLegacyPreset,
+  worldsUpTo,
+} from '../dungeon/worlds';
 import { type DifficultySettings, cloneSettings } from '../music/difficulty';
 import { DEFAULT_KEYBOARD_RANGE, type KeyboardSizeId, normalizeKeyboardRange } from '../music/keyboardRange';
 import type { NoteStats } from './mastery';
@@ -134,9 +140,26 @@ export function loadProfile(storage: KeyValueStorage): Profile {
         defeatedMonsters: { ...saved.dungeon?.defeatedMonsters },
         visitedBiomes: saved.dungeon?.visitedBiomes ? [...saved.dungeon.visitedBiomes] : [],
         startBiomeId: saved.dungeon?.startBiomeId ?? fresh.dungeon.startBiomeId,
+        ...(() => {
+          const fallbackWorld = worldIdForLegacyPreset(saved.dungeon?.presetId);
+          const selectedWorldId =
+            saved.dungeon?.selectedWorldId && isWorldId(saved.dungeon.selectedWorldId)
+              ? saved.dungeon.selectedWorldId
+              : fallbackWorld;
+          const savedUnlocked = (saved.dungeon?.unlockedWorlds ?? []).filter(isWorldId);
+          const unlockedWorlds = [
+            ...new Set([...INITIAL_UNLOCKED_WORLDS, ...worldsUpTo(selectedWorldId), ...savedUnlocked]),
+          ];
+          const clearedWorlds = { ...saved.dungeon?.clearedWorlds };
+          return { selectedWorldId, unlockedWorlds, clearedWorlds };
+        })(),
         activeRun: saved.dungeon?.activeRun
           ? {
               ...saved.dungeon.activeRun,
+              worldId:
+                saved.dungeon.activeRun.worldId && isWorldId(saved.dungeon.activeRun.worldId)
+                  ? saved.dungeon.activeRun.worldId
+                  : worldIdForLegacyPreset(saved.dungeon.activeRun.presetId),
               difficulty:
                 saved.dungeon.activeRun.presetId !== 'custom' &&
                 saved.dungeon.activeRun.difficulty?.clefMode === 'treble'

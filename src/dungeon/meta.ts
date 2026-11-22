@@ -2,6 +2,7 @@ import { HERO_CLASSES, type HeroClassId, heroClassById } from './classes';
 import type { BiomeId } from './monsters';
 import { type RelicId, STARTER_RELICS } from './relics';
 import type { RunState } from './run';
+import { INITIAL_UNLOCKED_WORLDS, type WorldId } from './worlds';
 
 export type UpgradeId =
   | 'vitality'
@@ -191,6 +192,9 @@ export interface DungeonProfile {
   startBiomeId?: BiomeId | 'random';
   activeRun: RunState | null;
   presetId: string;
+  selectedWorldId: WorldId;
+  unlockedWorlds: WorldId[];
+  clearedWorlds: Partial<Record<WorldId, number>>;
   stats: DungeonStats;
 }
 
@@ -219,6 +223,9 @@ export function createDungeonProfile(): DungeonProfile {
     startBiomeId: 'random',
     activeRun: null,
     presetId: 'beginner',
+    selectedWorldId: 'w1',
+    unlockedWorlds: [...INITIAL_UNLOCKED_WORLDS],
+    clearedWorlds: {},
     stats: { runs: 0, victories: 0, bestFloor: 0, monstersSlain: 0, bossesSlain: 0 },
   };
 }

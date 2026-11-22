@@ -13,6 +13,7 @@ import {
   monsterFightDifficulty,
   nodeById,
   runBiome,
+  runWorld,
   timerScaleFor,
   usePotion,
 } from '../dungeon/run';
@@ -91,10 +92,11 @@ export class FightController {
 
     const def = monsterById(node.monsterId);
     const biome = runBiome(run);
+    const world = runWorld(run);
     run.difficulty.keyboardRange = app.effectiveKeyboardRange();
     this.spec = {
       kind: 'dungeon',
-      title: `Act ${run.floor + 1} · ${def.name}`,
+      title: `W${world.index} · Act ${run.floor + 1} · ${def.name}`,
       subtitle: def.taunt,
       difficulty: monsterFightDifficulty(run, node, def),
       mode: 'tempo',
@@ -106,7 +108,6 @@ export class FightController {
     };
 
     const settings = app.profile.settings;
-    const presetLeniency = run.presetId === 'beginner' ? 1.55 : run.presetId === 'easy' ? 1.35 : 1.2;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness);
     const keyInfo = describeKeySignature(generator.key);
@@ -115,7 +116,7 @@ export class FightController {
       {
         ...sessionConfigFor(this.spec, settings),
         leadInBeats: 4,
-        timingLeniency: settings.timingLeniency * presetLeniency,
+        timingLeniency: settings.timingLeniency * world.timingLeniency,
       },
       generator,
     );
@@ -138,7 +139,7 @@ export class FightController {
         <canvas class="battle"></canvas>
         <div class="fight-hud">
           <div class="hud-left">
-            <div class="fight-room">Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
+            <div class="fight-room">${world.icon} W${world.index} · Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
             <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)}${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title)} (${esc(keyInfo.shortLabel)}) · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
             <div class="combo"><span class="mult">×1</span><span><span class="combo-count">0</span> combo</span></div>
