@@ -303,6 +303,22 @@ export class App {
     }
   }
 
+  async connectBluetoothMidi(): Promise<void> {
+    if (!this.midi.bluetoothSupported) {
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'http://192.168.0.5:5173';
+      this.toast(
+        '📶',
+        'Web Bluetooth MIDI unavailable',
+        `Use Chrome or Edge on https://, localhost, or whitelist ${origin} in chrome://flags/#unsafely-treat-insecure-origin-as-secure.`,
+      );
+      return;
+    }
+    const res = await this.midi.connectBluetooth();
+    if (!res.ok && !res.cancelled) {
+      this.toast('📶', 'Bluetooth MIDI failed', res.error ?? 'Check that Bluetooth is enabled and your piano is discoverable.');
+    }
+  }
+
   renderHeader(): void {
     const level = levelFromXp(this.profile.xp);
     const midi = this.midiSummary();
@@ -313,6 +329,7 @@ export class App {
       <button class="brand" data-home>🎹 <span>Slay the <b>Sheet</b></span></button>
       <div class="topbar-right">
         <button class="pill midi-status" data-midi-retry data-state="${midi.state}" title="Active range: ${esc(kb.label)} · Click to reconnect MIDI keyboard"><span class="dot"></span>${esc(midi.text)}</button>
+        <button class="pill" data-ble-midi title="Connect Bluetooth MIDI keyboard (e.g. Roland LX706)">📶 BT MIDI</button>
         <button class="pill${piano.active ? ' active-pill' : ''}" data-header-piano title="${esc(piano.title)}" aria-pressed="${piano.active}">${piano.headerLabel}</button>
         <button class="pill" data-header-bgm title="${this.profile.settings.bgm ? 'Background music on — click to mute' : 'Background music muted — click to turn on'}" aria-pressed="${this.profile.settings.bgm}">${this.profile.settings.bgm ? '🎵 Music' : '🔇 Muted'}</button>
         <span class="pill" title="Daily streak">🔥 ${streak.count} day${streak.count === 1 ? '' : 's'}</span>
@@ -324,8 +341,11 @@ export class App {
     $(this.header, '[data-home]').addEventListener('click', () => this.show('home'));
     $(this.header, '[data-midi-retry]').addEventListener('click', () => {
       void this.midi.retry().then((ok) => {
-        if (!ok) this.toast('🎹', 'No MIDI keyboard found', 'Plug in a USB/Bluetooth keyboard and click again.');
+        if (!ok) this.toast('🎹', 'No MIDI keyboard found', 'Plug in USB MIDI or click BT MIDI for Bluetooth.');
       });
+    });
+    $(this.header, '[data-ble-midi]').addEventListener('click', () => {
+      void this.connectBluetoothMidi();
     });
     $(this.header, '[data-header-piano]').addEventListener('click', () => {
       this.togglePianoSound();

@@ -45,6 +45,7 @@ export function renderSettings(app: App): void {
       <section class="card">
         <h2>Input</h2>
         ${row('MIDI', midi.text, `<span class="pill midi-status" data-state="${midi.state}"><span class="dot"></span>${esc(midiLabels[midi.state] ?? midi.state)}</span>`)}
+        ${row('Bluetooth MIDI', 'Connect Roland / Yamaha / Casio BLE-MIDI pianos directly in Chrome or Edge on Windows/macOS', '<button class="btn small" data-settings-ble-midi>📶 Connect Bluetooth MIDI</button>')}
         <div class="setting"><div class="text"><b>Test your keyboard</b><small>Play any key (MIDI, computer keys or pedal)</small></div>
           <div class="midi-test" data-test>—</div></div>
         ${row('Computer keyboard octave', 'Which octave the A key plays (Z / X change it while playing)',
@@ -106,6 +107,9 @@ export function renderSettings(app: App): void {
       app.save();
     });
   }
+  $(app.screen, '[data-settings-ble-midi]').addEventListener('click', () => {
+    void app.connectBluetoothMidi();
+  });
   $(app.screen, '[data-octave]').addEventListener('input', (event) => {
     app.keyboard.setBaseOctave(Number((event.target as HTMLSelectElement).value));
   });
