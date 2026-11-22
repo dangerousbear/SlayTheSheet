@@ -243,15 +243,26 @@ export function pickBattleStartNotes(
       candidates.map((c) => c.weight),
     );
 
-  const bass = pickWeighted(bassPool);
+  const isKeyAccidental = (c: StartCandidate): boolean => {
+    const inKey = keyAlter(key, c.prompt.pitch.step);
+    return inKey !== 0 && c.prompt.pitch.alter === inKey;
+  };
+
+  // In non-C keys, ensure the starting prompt includes at least one key-signature accidental
+  // (e.g. F# in G major, Bb in F major) so the player warms up on the scale's sharps/flats.
+  const bassKeyAcc = key.fifths !== 0 ? bassPool.filter(isKeyAccidental) : [];
+  const trebleKeyAcc = key.fifths !== 0 ? treblePool.filter(isKeyAccidental) : [];
+  const forceBassKeyAcc = key.fifths !== 0 && trebleKeyAcc.length === 0 && bassKeyAcc.length > 0;
+  const bass = pickWeighted(forceBassKeyAcc ? bassKeyAcc : bassPool);
 
   let trebleCandidates = treblePool.filter((c) => c.prompt.midi !== bass.prompt.midi);
   const distinctPcTreble = trebleCandidates.filter((c) => mod12(c.prompt.midi) !== mod12(bass.prompt.midi));
-  if (acceptAnyOctave && distinctPcTreble.length > 0) {
+  if (distinctPcTreble.length > 0) {
     trebleCandidates = distinctPcTreble;
-  } else if (!acceptAnyOctave && distinctPcTreble.length > 0) {
-    // Prefer distinct pitch classes musically unless key/range forces octave doubling
-    trebleCandidates = distinctPcTreble;
+  }
+  if (key.fifths !== 0 && !isKeyAccidental(bass)) {
+    const keyAccTreble = trebleCandidates.filter(isKeyAccidental);
+    if (keyAccTreble.length > 0) trebleCandidates = keyAccTreble;
   }
   const firstTreble = pickWeighted(trebleCandidates.length > 0 ? trebleCandidates : treblePool);
   const treblePicks: StartCandidate[] = [firstTreble];
@@ -266,7 +277,16 @@ export function pickBattleStartNotes(
       return span >= 2 && span <= 6;
     });
     if (chordCandidates.length > 0) {
-      treblePicks.push(pickWeighted(chordCandidates));
+      const unusedKeyAcc =
+        key.fifths !== 0
+          ? chordCandidates.filter(
+              (c) =>
+                isKeyAccidental(c) &&
+                c.prompt.pitch.step !== bass.prompt.pitch.step &&
+                c.prompt.pitch.step !== firstTreble.prompt.pitch.step,
+            )
+          : [];
+      treblePicks.push(pickWeighted(unusedKeyAcc.length > 0 ? unusedKeyAcc : chordCandidates));
       treblePicks.sort((a, b) => a.prompt.midi - b.prompt.midi);
     }
   }

@@ -3,7 +3,7 @@ import { InputHub } from '../input/inputHub';
 import { cloneSettings, presetById } from './difficulty';
 import { NoteChoiceController, matchesPrompt, pickBattleStartNotes, pickPromptNotes } from './notePrompt';
 import { createRng } from './rng';
-import { diatonicIndex, keyByName } from './theory';
+import { diatonicIndex, keyAlter, keyByName } from './theory';
 
 describe('pickPromptNotes', () => {
   it('picks unique notes within difficulty range and falls back cleanly if count exceeds range', () => {
@@ -182,5 +182,17 @@ describe('pickBattleStartNotes', () => {
     expect(trebles).toHaveLength(2);
     const spacing = Math.abs(diatonicIndex(trebles[1].pitch) - diatonicIndex(trebles[0].pitch));
     expect(spacing).toBeGreaterThanOrEqual(2);
+  });
+
+  it('always includes at least one key-signature accidental in non-C keys', () => {
+    const base = { ...presetById('easy').settings, accidentalChance: 0 };
+    for (const keyName of ['G', 'F', 'D', 'B♭', 'A', 'E♭'] as const) {
+      const key = keyByName(keyName);
+      for (let seed = 1; seed <= 10; seed++) {
+        const notes = pickBattleStartNotes(base, createRng(seed), { key });
+        const hasKeyAcc = notes.some((n) => n.pitch.alter === keyAlter(key, n.pitch.step) && n.pitch.alter !== 0);
+        expect(hasKeyAcc).toBe(true);
+      }
+    }
   });
 });
