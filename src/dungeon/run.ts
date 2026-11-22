@@ -570,6 +570,9 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
     s.handsTogether = Math.min(0.85, Number((s.handsTogether + m.handsTogetherBonus).toFixed(3)));
   }
   if (m.handBias) s.handBias = m.handBias;
+  if (m.melodicStyle) s.melodicStyle = m.melodicStyle;
+  if (m.accidentalBias) s.accidentalBias = m.accidentalBias;
+  if (m.chordVoicing) s.chordVoicing = m.chordVoicing;
 
   return run.difficulty.keyboardRange ? clampDifficultyToKeyboard(s, run.difficulty.keyboardRange) : s;
 }

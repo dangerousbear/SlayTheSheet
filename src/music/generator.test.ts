@@ -140,3 +140,129 @@ describe('MusicGenerator', () => {
     expect(halfPlus(heavyEvents)).toBeGreaterThan(halfPlus(marchEvents));
   });
 });
+
+describe('Monster melodic, accidental, and chord personalities', () => {
+  const monoTreble = (overrides: Partial<DifficultySettings>) =>
+    settingsWith({
+      clefMode: 'treble',
+      keys: ['C'],
+      trebleRange: [d('C4'), d('G5')],
+      rhythm: 0,
+      maxLeap: 5,
+      chordChance: 0,
+      accidentalChance: 0,
+      ...overrides,
+    });
+
+  const stepDiffs = (events: NoteEvent[]) => {
+    const indices = events.map((e) => diatonicIndex(e.notes[0].pitch));
+    const diffs: number[] = [];
+    for (let i = 1; i < indices.length; i++) diffs.push(indices[i] - indices[i - 1]);
+    return { indices, diffs };
+  };
+
+  it('produces distinct melodic contours for ostinato, trill, arpeggio, lament, and pendulum', () => {
+    const freeDiffs = stepDiffs(generate(monoTreble({ melodicStyle: 'free' }), 32, 11).events).diffs;
+    const ostinatoDiffs = stepDiffs(generate(monoTreble({ melodicStyle: 'ostinato' }), 32, 11).events).diffs;
+    const countZero = (arr: number[]) => arr.filter((x) => x === 0).length;
+    expect(countZero(ostinatoDiffs)).toBeGreaterThan(countZero(freeDiffs) * 2);
+
+    const trill = stepDiffs(generate(monoTreble({ melodicStyle: 'trill' }), 32, 19).events);
+    let turns = 0;
+    for (let i = 2; i < trill.indices.length; i++) {
+      if (trill.indices[i] === trill.indices[i - 2] && Math.abs(trill.indices[i - 1] - trill.indices[i]) === 1) {
+        turns++;
+      }
+    }
+    expect(turns).toBeGreaterThan(15);
+
+    const arpDiffs = stepDiffs(generate(monoTreble({ melodicStyle: 'arpeggio' }), 32, 23).events).diffs;
+    const countThirds = (arr: number[]) => arr.filter((x) => Math.abs(x) === 2).length;
+    expect(countThirds(arpDiffs)).toBeGreaterThan(countThirds(freeDiffs) * 1.5);
+
+    const lament = stepDiffs(generate(monoTreble({ melodicStyle: 'lament' }), 32, 29).events);
+    let stepwiseRuns = 0;
+    for (let i = 2; i < lament.diffs.length; i++) {
+      const a = lament.diffs[i - 2];
+      const b = lament.diffs[i - 1];
+      const c = lament.diffs[i];
+      if (Math.abs(a) === 1 && a === b && b === c) stepwiseRuns++;
+    }
+    expect(stepwiseRuns).toBeGreaterThan(5);
+
+    // Pendulum alternates treble <-> bass hands more often than balanced/free on grand staff
+    const grandFree = generate(
+      settingsWith({ clefMode: 'grand', handsTogether: 0, chordChance: 0, handBias: 'balanced', melodicStyle: 'free' }),
+      32,
+      31,
+    ).events;
+    const grandPendulum = generate(
+      settingsWith({ clefMode: 'grand', handsTogether: 0, chordChance: 0, handBias: 'balanced', melodicStyle: 'pendulum' }),
+      32,
+      31,
+    ).events;
+    const handSwitches = (events: NoteEvent[]) => {
+      let sw = 0;
+      for (let i = 1; i < events.length; i++) {
+        if (events[i].notes[0].clef !== events[i - 1].notes[0].clef) sw++;
+      }
+      return sw;
+    };
+    expect(handSwitches(grandPendulum)).toBeGreaterThan(handSwitches(grandFree) * 1.5);
+  });
+
+  it('respects flat/sharp accidentalBias, fifths chordVoicing, and strictly stays inside range & maxLeap', () => {
+    const flatNotes = generate(
+      monoTreble({ accidentalChance: 0.4, accidentalBias: 'flat' }),
+      24,
+      14,
+    ).events.flatMap((e) => e.notes);
+    const flatAlters = flatNotes.filter((n) => n.accidental !== null);
+    expect(flatAlters.length).toBeGreaterThan(5);
+    expect(flatAlters.filter((n) => n.pitch.alter === -1).length).toBeGreaterThan(
+      flatAlters.filter((n) => n.pitch.alter === 1).length,
+    );
+
+    const sharpNotes = generate(
+      monoTreble({ accidentalChance: 0.4, accidentalBias: 'sharp' }),
+      24,
+      14,
+    ).events.flatMap((e) => e.notes);
+    const sharpAlters = sharpNotes.filter((n) => n.accidental !== null);
+    expect(sharpAlters.length).toBeGreaterThan(5);
+    expect(sharpAlters.filter((n) => n.pitch.alter === 1).length).toBeGreaterThan(
+      sharpAlters.filter((n) => n.pitch.alter === -1).length,
+    );
+
+    const fifthEvents = generate(
+      settingsWith({
+        clefMode: 'bass',
+        keys: ['C'],
+        bassRange: [d('F2'), d('C4')],
+        chordChance: 1,
+        maxChordSize: 2,
+        chordVoicing: 'fifths',
+        melodicStyle: 'stomp',
+      }),
+      24,
+      37,
+    ).events.filter((e) => e.notes.length === 2);
+    const fifthIntervals = fifthEvents.filter(
+      (e) => Math.abs(diatonicIndex(e.notes[1].pitch) - diatonicIndex(e.notes[0].pitch)) === 4,
+    );
+    expect(fifthIntervals.length / fifthEvents.length).toBeGreaterThan(0.5);
+
+    for (const style of ['ostinato', 'pendulum', 'arpeggio', 'lament', 'trill', 'stomp'] as const) {
+      const cfg = monoTreble({ melodicStyle: style, trebleRange: [d('C4'), d('E5')], maxLeap: 4 });
+      const { events } = generate(cfg, 16, 41);
+      let prevIdx: number | null = null;
+      for (const e of events) {
+        const idx = diatonicIndex(e.notes[0].pitch);
+        expect(idx).toBeGreaterThanOrEqual(d('C4'));
+        expect(idx).toBeLessThanOrEqual(d('E5'));
+        if (prevIdx !== null) expect(Math.abs(idx - prevIdx)).toBeLessThanOrEqual(4);
+        prevIdx = idx;
+      }
+    }
+  });
+});

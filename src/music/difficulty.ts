@@ -3,6 +3,9 @@ import { d, keyByName, keysUpTo } from './theory';
 export type ClefMode = 'treble' | 'bass' | 'grand';
 export type RhythmStyle = 'balanced' | 'heavy' | 'march' | 'flowing' | 'dotted';
 export type HandBias = 'balanced' | 'treble' | 'bass';
+export type MelodicStyle = 'free' | 'ostinato' | 'pendulum' | 'arpeggio' | 'lament' | 'trill' | 'stomp';
+export type AccidentalBias = 'either' | 'flat' | 'sharp';
+export type ChordVoicing = 'balanced' | 'fifths' | 'triads';
 
 /**
  * Rhythm complexity:
@@ -38,6 +41,12 @@ export interface DifficultySettings {
   rhythmStyle?: RhythmStyle;
   /** Optional single-hand bias on Grand Staff ('treble', 'bass', or 'balanced'). */
   handBias?: HandBias;
+  /** Optional melodic contour personality for distinct monster phrases. */
+  melodicStyle?: MelodicStyle;
+  /** Optional chromatic alteration preference ('flat', 'sharp', or 'either'). */
+  accidentalBias?: AccidentalBias;
+  /** Optional chord voicing preference ('balanced', 'fifths', or 'triads'). */
+  chordVoicing?: ChordVoicing;
 }
 
 export interface DifficultyPreset {

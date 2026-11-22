@@ -76,6 +76,13 @@ export class MusicGenerator implements MusicSource {
   private beat = 0;
   private nextId = 1;
   private readonly last: Record<Clef, number | null> = { treble: null, bass: null };
+  private readonly prev: Record<Clef, number | null> = { treble: null, bass: null };
+  private readonly dir: Record<Clef, 1 | -1> = { treble: 1, bass: -1 };
+  private readonly streak: Record<Clef, number> = { treble: 0, bass: 0 };
+  private readonly anchor: Record<Clef, number | null> = { treble: null, bass: null };
+  private readonly handNotes: Record<Clef, number> = { treble: 0, bass: 0 };
+  private readonly sameRepeat: Record<Clef, number> = { treble: 0, bass: 0 };
+  private readonly trillCount: Record<Clef, number> = { treble: 0, bass: 0 };
   private lastHands: Clef[] = [];
 
   constructor(
@@ -147,6 +154,9 @@ export class MusicGenerator implements MusicSource {
     if (bias === 'treble') return [this.rng.chance(0.8) ? 'treble' : 'bass'];
     if (bias === 'bass') return [this.rng.chance(0.8) ? 'bass' : 'treble'];
     const previous = this.lastHands.length === 1 ? this.lastHands[0] : null;
+    if (this.settings.melodicStyle === 'pendulum' && previous) {
+      return [this.rng.chance(0.72) ? (previous === 'treble' ? 'bass' : 'treble') : previous];
+    }
     if (previous && this.rng.chance(0.65)) return [previous];
     return [this.rng.chance(0.5) ? 'treble' : 'bass'];
   }
@@ -191,7 +201,7 @@ export class MusicGenerator implements MusicSource {
 
   private generateHand(clef: Clef): StaffNote[] {
     const melody = this.nextMelodyDiatonic(clef);
-    this.last[clef] = melody;
+    this.updatePhraseState(clef, melody);
     const diatonics = this.shouldPlayChord() ? this.buildChord(clef, melody) : [melody];
     // Random accidentals only on single notes, so chords stay consonant.
     const melodyAlter = diatonics.length === 1 ? this.chromaticAlter(melody) : null;
@@ -202,8 +212,131 @@ export class MusicGenerator implements MusicSource {
     });
   }
 
+  private updatePhraseState(clef: Clef, melody: number): void {
+    const prev = this.prev[clef];
+    const last = this.last[clef];
+    const style = this.settings.melodicStyle ?? 'free';
+    const [lo, hi] = this.range(clef);
+
+    if (last !== null && melody === last) {
+      this.sameRepeat[clef]++;
+    } else {
+      this.sameRepeat[clef] = 1;
+    }
+
+    if (prev !== null && last !== null && melody === prev && Math.abs(last - prev) === 1) {
+      this.trillCount[clef]++;
+    } else {
+      this.trillCount[clef] = 0;
+    }
+
+    if (melody >= hi - 1) {
+      this.dir[clef] = -1;
+      this.streak[clef] = 0;
+    } else if (melody <= lo + 1) {
+      this.dir[clef] = 1;
+      this.streak[clef] = 0;
+    } else if (last !== null && melody !== last) {
+      const stepDir: 1 | -1 = melody > last ? 1 : -1;
+      if (stepDir === this.dir[clef]) {
+        const limit = style === 'lament' ? 4 : 3;
+        this.streak[clef]++;
+        if (this.streak[clef] >= limit) {
+          this.dir[clef] = (this.dir[clef] === 1 ? -1 : 1) as 1 | -1;
+          this.streak[clef] = 0;
+        }
+      } else {
+        this.dir[clef] = stepDir;
+        this.streak[clef] = 1;
+      }
+    }
+
+    this.handNotes[clef]++;
+    const anchorRefresh = style === 'pendulum' ? 6 : 8;
+    if (this.anchor[clef] === null || this.handNotes[clef] % anchorRefresh === 0) {
+      this.anchor[clef] = melody;
+    }
+
+    this.prev[clef] = last;
+    this.last[clef] = melody;
+  }
+
   private shouldPlayChord(): boolean {
     return this.settings.maxChordSize > 1 && this.rng.chance(this.settings.chordChance);
+  }
+
+  private styleWeight(clef: Clef, index: number, lo: number, hi: number): number {
+    const style = this.settings.melodicStyle ?? 'free';
+    if (style === 'free') return 1;
+
+    const last = this.last[clef];
+    const prev = this.prev[clef];
+    const anchor = this.anchor[clef];
+    const interval = last !== null ? Math.abs(index - last) : 0;
+    let mult = 1;
+
+    if (style === 'ostinato') {
+      if (last !== null) {
+        if (interval === 0) mult *= this.sameRepeat[clef] < 3 ? 6.5 : 0.35;
+        else if (interval <= 2) mult *= 1.4;
+        else mult *= 0.65;
+      }
+      if (anchor !== null && index === anchor) mult *= 2.2;
+    } else if (style === 'trill') {
+      if (prev !== null && last !== null && Math.abs(last - prev) === 1 && Math.abs(prev - last) <= this.settings.maxLeap) {
+        if (index === prev) mult *= this.trillCount[clef] < 4 ? 7.5 : 0.3;
+        else if (interval === 1) mult *= 2.2;
+      } else if (last !== null) {
+        if (interval === 1) mult *= 3.2;
+        else if (interval === 0) mult *= 0.4;
+      }
+      if (clef === 'treble' && hi > lo) {
+        const rel = (index - lo) / (hi - lo);
+        mult *= 0.8 + 0.55 * rel;
+      }
+    } else if (style === 'arpeggio') {
+      if (last !== null) {
+        if (interval === 2) mult *= 4.2;
+        else if (interval === 4 && this.settings.maxLeap >= 4) mult *= 2.2;
+        else if (interval === 1) mult *= 0.65;
+        else if (interval === 0) mult *= 0.25;
+        if (index !== last && (index > last ? 1 : -1) === this.dir[clef]) {
+          mult *= 2.4;
+        }
+      }
+    } else if (style === 'lament') {
+      if (last !== null) {
+        if (interval === 1) mult *= 4.2;
+        else if (interval === 0) mult *= 0.3;
+        else if (interval >= 3) mult *= 0.35;
+        if (index !== last && (index > last ? 1 : -1) === this.dir[clef]) {
+          mult *= 4.5;
+        }
+      }
+    } else if (style === 'pendulum') {
+      if (anchor !== null && last !== null) {
+        if (last === anchor) {
+          if (interval >= 2 && interval <= Math.min(4, this.settings.maxLeap)) mult *= 3.6;
+          else if (interval === 0) mult *= 0.25;
+        } else {
+          if (index === anchor) mult *= 6.0;
+          else if (interval === 0) mult *= 0.4;
+        }
+      }
+    } else if (style === 'stomp') {
+      if (last !== null) {
+        if (interval === 3 || interval === 4) mult *= 3.0;
+        else if (this.settings.maxLeap < 3 && interval === 2) mult *= 2.4;
+        else if (interval === 0) mult *= 1.8;
+        else if (interval === 1) mult *= 0.7;
+      }
+      if (hi > lo) {
+        const rel = (index - lo) / (hi - lo);
+        mult *= 1.35 - 0.55 * rel;
+      }
+    }
+
+    return mult;
   }
 
   private nextMelodyDiatonic(clef: Clef): number {
@@ -228,6 +361,7 @@ export class MusicGenerator implements MusicSource {
       const edge = Math.abs(index - center) / halfSpan;
       weight *= 1.2 - 0.6 * edge * edge;
       weight *= 1 + 2.5 * clamp01(this.weakness(midi));
+      weight *= this.styleWeight(clef, index, lo, hi);
       candidates.push(index);
       weights.push(weight);
     }
@@ -290,13 +424,30 @@ export class MusicGenerator implements MusicSource {
       const midi = pitchToMidi({ ...base, alter: a });
       return midi >= minMidi && midi <= maxMidi;
     });
-    return options.length ? this.rng.pick(options) : null;
+    if (options.length === 0) return null;
+    const bias = this.settings.accidentalBias ?? 'either';
+    if (bias === 'flat') {
+      const flats = options.filter((a) => a < inKey);
+      if (flats.length > 0 && this.rng.chance(0.85)) return this.rng.pick(flats);
+    } else if (bias === 'sharp') {
+      const sharps = options.filter((a) => a > inKey);
+      if (sharps.length > 0 && this.rng.chance(0.85)) return this.rng.pick(sharps);
+    }
+    return this.rng.pick(options);
   }
 
   private buildChord(clef: Clef, melody: number): number[] {
     const size = this.rng.int(2, this.settings.maxChordSize);
+    const voicing = this.settings.chordVoicing ?? 'balanced';
     // Intervals in letter steps below (treble) or above (bass) the melody note; no seconds, max an octave.
-    const shapes = size === 2 ? [[2], [3], [4], [5], [7]] : [[2, 4], [2, 5], [3, 5]];
+    let shapes: number[][];
+    if (voicing === 'fifths') {
+      shapes = size === 2 ? [[4], [4], [4], [4], [3], [7]] : [[4, 7], [2, 4]];
+    } else if (voicing === 'triads') {
+      shapes = size === 2 ? [[2], [2], [4], [5]] : [[2, 4], [2, 5], [3, 5]];
+    } else {
+      shapes = size === 2 ? [[2], [3], [4], [5], [7]] : [[2, 4], [2, 5], [3, 5]];
+    }
     const direction = clef === 'treble' ? -1 : 1;
     const [lo, hi] = this.range(clef);
     const [minMidi, maxMidi] = this.midiBounds;
