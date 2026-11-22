@@ -2513,74 +2513,51 @@ input[type='range'] {
 }
 
 .map-note-tether {
-  stroke: rgba(251, 191, 36, 0.6);
+  stroke: rgba(251, 191, 36, 0.65);
   stroke-width: 1.8;
   stroke-dasharray: 3 3;
   pointer-events: none;
 }
 
-.map-note-layer {
+.map-shared-staff-bar {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.map-note-badge {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  pointer-events: auto;
-  padding: 2px;
-  border-radius: 9px;
+  left: -4px;
+  right: -4px;
+  z-index: 2;
+  padding: 3px;
+  border-radius: 12px;
   background: rgba(16, 12, 34, 0.9);
-  border: 1.5px solid rgba(251, 191, 36, 0.65);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(251, 191, 36, 0.16);
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  border: 1.5px solid rgba(251, 191, 36, 0.6);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), 0 0 14px rgba(251, 191, 36, 0.16);
 }
 
-.map-note-badge.type-elite {
-  border-color: rgba(232, 121, 249, 0.78);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 12px rgba(232, 121, 249, 0.22);
-}
-
-.map-note-badge.type-boss {
-  border-color: rgba(248, 113, 113, 0.85);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(239, 68, 68, 0.26);
-}
-
-.map-note-badge.type-rest {
-  border-color: rgba(251, 146, 60, 0.78);
-}
-
-.map-note-badge.type-shop {
-  border-color: rgba(56, 189, 248, 0.78);
-}
-
-.map-note-badge.type-treasure {
-  border-color: rgba(250, 204, 21, 0.85);
-}
-
-.map-note-badge.type-event {
-  border-color: rgba(96, 165, 250, 0.78);
-}
-
-.map-note-badge:hover,
-.map-note-badge:focus-visible,
-.map-note-badge.is-hovered {
-  transform: translate(-50%, -50%) scale(1.07);
-  border-color: #fde047;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), 0 0 16px rgba(253, 224, 71, 0.34);
-  outline: none;
-  z-index: 3;
-}
-
-.map-mini-staff {
+.map-shared-staff {
   display: block;
-  width: clamp(58px, 13.8vw, 72px);
-  max-width: 72px;
-  height: auto;
-  aspect-ratio: 72 / 48;
-  border-radius: 7px;
+  width: 100%;
+  height: 62px;
+  border-radius: 9px;
+}
+
+.map-staff-hit {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 38px;
+  transform: translateX(-50%);
+  border: 1.5px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.map-staff-hit:hover,
+.map-staff-hit:focus-visible,
+.map-staff-hit.is-hovered {
+  border-color: rgba(217, 119, 6, 0.72);
+  background: rgba(251, 191, 36, 0.08);
+  outline: none;
 }
 
 .dungeon-map.path-focus .map-node:not(.preview):not(.cleared):not(.current) {

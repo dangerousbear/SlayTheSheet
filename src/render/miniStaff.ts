@@ -23,6 +23,17 @@ export interface MiniGrandStaffOptions {
   showLabel?: boolean;
 }
 
+export interface SharedStaffNote {
+  id: string;
+  xFrac: number;
+  prompt: NotePrompt;
+}
+
+export interface SharedStaffOptions {
+  showLabel?: boolean;
+  hoveredId?: string | null;
+}
+
 const BORDER_COLOR: Record<NonNullable<MiniStaffOptions['state']>, string> = {
   idle: '#d6cfc0',
   hit: '#0f9f6e',
@@ -354,5 +365,141 @@ export function hydrateMiniStaves(
     if (!key) continue;
     const prompt = prompts.get(key);
     if (prompt) renderMiniStaff(canvas, prompt, opts);
+  }
+}
+
+/**
+ * Draws multiple prompt notes along a single continuous horizontal staff bar
+ * (one G-clef or F-clef on the left, or a compact Grand Staff if mixed clefs).
+ */
+export function renderSharedMapStaff(
+  canvas: HTMLCanvasElement,
+  items: readonly SharedStaffNote[],
+  opts: SharedStaffOptions = {},
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx || items.length === 0) return;
+
+  const hasTreble = items.some((it) => it.prompt.clef === 'treble');
+  const hasBass = items.some((it) => it.prompt.clef === 'bass');
+  const mixed = hasTreble && hasBass;
+  const h = mixed ? 104 : 62;
+  canvas.style.height = `${h}px`;
+
+  const w = canvas.clientWidth || Number(canvas.getAttribute('width')) || 520;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Cream music ribbon card
+  ctx.fillStyle = '#fbf7ee';
+  ctx.strokeStyle = '#d6cfc0';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(0.75, 0.75, w - 1.5, h - 1.5, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  const s = mixed ? 5.6 : 6.2;
+  const staves: readonly { clef: Clef; bottom: number }[] = mixed
+    ? [
+        { clef: 'treble', bottom: 17 + 4 * s },
+        { clef: 'bass', bottom: 64 + 4 * s },
+      ]
+    : [{ clef: hasBass && !hasTreble ? 'bass' : 'treble', bottom: h / 2 + 2 * s }];
+
+  if (mixed) {
+    ctx.strokeStyle = '#1f1c2e';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(10, staves[0].bottom - 4 * s);
+    ctx.lineTo(10, staves[1].bottom);
+    ctx.stroke();
+  }
+
+  for (const st of staves) {
+    ctx.strokeStyle = '#4d4963';
+    ctx.lineWidth = 1;
+    for (let line = 0; line < 5; line++) {
+      const y = st.bottom - line * s;
+      ctx.beginPath();
+      ctx.moveTo(10, y);
+      ctx.lineTo(w - 10, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1f1c2e';
+    drawMiniClef(ctx, st.clef, 12, st.bottom, s);
+  }
+
+  for (const item of items) {
+    const noteX = item.xFrac * w;
+    const isHovered = opts.hoveredId === item.id;
+    const staff = staves.find((st) => st.clef === item.prompt.clef) ?? staves[0];
+    const bottom = staff.bottom;
+    const pos = staffPosition(diatonicIndex(item.prompt.pitch), item.prompt.clef);
+    const noteY = bottom - (pos * s) / 2;
+
+    if (isHovered) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(noteX - 18, 4, 36, h - 8, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const ledgers = ledgerLines(pos);
+    if (ledgers.length > 0) {
+      ctx.strokeStyle = '#4d4963';
+      ctx.lineWidth = 1.1;
+      for (const lp of ledgers) {
+        const ly = bottom - (lp * s) / 2;
+        ctx.beginPath();
+        ctx.moveTo(noteX - 1.2 * s, ly);
+        ctx.lineTo(noteX + 1.2 * s, ly);
+        ctx.stroke();
+      }
+    }
+
+    const ink = isHovered ? '#b45309' : '#1f1c2e';
+    ctx.fillStyle = ink;
+    ctx.strokeStyle = ink;
+
+    if (item.prompt.accidental !== null) {
+      drawMiniAccidental(ctx, item.prompt.accidental, noteX - 0.9 * s, noteY, s);
+    }
+
+    ctx.beginPath();
+    ctx.ellipse(noteX, noteY, 0.65 * s, 0.47 * s, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    const up = pos < 4;
+    const stemX = noteX + (up ? 0.56 * s : -0.56 * s);
+    const stemEndY = noteY + (up ? -2.8 * s : 2.8 * s);
+    ctx.lineWidth = Math.max(1.2, s * 0.17);
+    ctx.beginPath();
+    ctx.moveTo(stemX, noteY);
+    ctx.lineTo(stemX, stemEndY);
+    ctx.stroke();
+
+    if (opts.showLabel) {
+      const label = pitchLabel(item.prompt.pitch);
+      const lx = noteX + 1.25 * s;
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(251, 247, 238, 0.94)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(label, lx, noteY);
+      ctx.fillStyle = isHovered ? '#b45309' : '#2563eb';
+      ctx.fillText(label, lx, noteY);
+    }
   }
 }
