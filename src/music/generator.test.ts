@@ -453,6 +453,17 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     expect(r1High.length).toBeGreaterThan(r1Start.length);
     const longNotes = (list: NoteEvent[]) => list.filter((e) => e.duration >= 2).length;
     expect(longNotes(r1High)).toBeLessThan(longNotes(r1Start));
+
+    // Fight starting adaptation (-0.8) reaches nominal difficulty within 7 clean hits
+    const lowStartGen = new MusicGenerator(rich, createRng(78), () => 0, {
+      initialAdaptation: -0.8,
+      adaptationProfile: 'fightRamp',
+    });
+    expect(lowStartGen.adaptationLevel).toBeCloseTo(-0.8, 6);
+    for (let i = 0; i < 6; i++) lowStartGen.recordPerformance('perfect');
+    expect(lowStartGen.adaptationLevel).toBeLessThan(0);
+    lowStartGen.recordPerformance('perfect');
+    expect(lowStartGen.adaptationLevel).toBeGreaterThan(0);
   });
 
   it('supports pentatonic, blues, harmonicMinor, scaleRun, echo, tritone, atonal, inversions, clusters, and syncopated styles', () => {

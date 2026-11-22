@@ -154,7 +154,7 @@ export class FightController {
     const settings = app.profile.settings;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness, {
-      initialAdaptation: -0.55,
+      initialAdaptation: -0.8,
       adaptationProfile: 'fightRamp',
     });
     const keyInfo = describeKeySignature(generator.key);
