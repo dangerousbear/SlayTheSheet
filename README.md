@@ -1,24 +1,24 @@
-# SightReader 🎹
+# Slay the Sheet 🎹
 
-A game that teaches you to **sight read piano music**. It generates fresh sheet music, and you play it on a MIDI keyboard. Instead of a plain "correct notes" counter, it uses combos, a Flow mode you trigger with the sustain pedal, a campaign with stars, XP, daily challenges, achievements, and practice that adapts to you.
+A piano sight-reading roguelike and practice game. It generates fresh sheet music on a real grand staff, and you play it live on a USB or Bluetooth MIDI keyboard (or computer keyboard / on-screen piano). Alongside classic sight-reading practice, it features a full Slay-the-Spire-style dungeon run (**Dungeon of Discord**), combos, **Flow/Fury** triggered with the sustain pedal, a 23-stage Campaign, Daily Challenges, XP, and adaptive note mastery.
 
 ## Quick start
 
-Requirements: [Node.js](https://nodejs.org/) 20+ and **Chrome or Edge**, which support the Web MIDI API.
+Requirements: [Node.js](https://nodejs.org/) 20+ and **Chrome or Edge**, which support the Web MIDI and Web Bluetooth APIs.
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev              # https://localhost:5173 (local self-signed HTTPS)
+npm run dev -- --host    # expose on your local network over HTTPS
 ```
 
-Plug in a USB or Bluetooth MIDI keyboard (hot-plugging works) and allow MIDI access when the browser asks.
-No keyboard? You can click the on-screen piano or use the computer keys:
+Plug in a USB MIDI keyboard or click **`📶 BT MIDI`** to pair a Bluetooth LE MIDI piano (such as a Roland LX706). No keyboard? You can click the on-screen piano or use the computer keys:
 
 | Keys | Action |
 | --- | --- |
 | `A W S E D F T G Y H U J K O L P ; '` | Piano keys (A = C, W = C♯, S = D, …) |
 | `Z` / `X` | Octave down / up |
-| `Space` | Sustain pedal (unleash Flow) |
+| `Space` | Sustain pedal (unleash Flow / Fury) |
 | `Esc` | Pause |
 
 Other scripts: `npm test` (unit tests), `npm run build` (typecheck and production build to `dist/`), `npm run preview`.
@@ -26,65 +26,41 @@ Other scripts: `npm test` (unit tests), `npm run build` (typecheck and productio
 ## How the game works
 
 ### Core loop
-Notes scroll toward a hit line on a real grand staff, with clefs, key signatures, ledger lines, accidentals, chords, beams and dots. There are two ways to play:
+Notes scroll toward a hit line on a real grand staff, with treble & bass clefs, key signatures, ledger lines, accidentals, chords (with staggered seconds for clusters), beams, grace notes, and dotted rhythms. There are two timing modes:
 
-- **Waiting modes:** the music stops until you play the right notes. Speed is rewarded, and playing a note *before* it reaches the line counts as instant, so reading ahead pays off.
-- **Tempo modes:** after a count-in, the music keeps going. Each note is judged *Perfect*, *Great* or *Good* by timing. Misses and wrong notes drain your **Harmony** bar, and the run ends when it's empty.
+- **Waiting modes:** the music pauses until you play the right notes. Speed is rewarded, and playing a note *before* it reaches the line counts as instant so reading ahead pays off.
+- **Tempo modes:** after a BGM-synced count-in, the music keeps going. Each note is judged *Perfect*, *Great*, or *Good* by timing.
+  - **Small-error forgiveness:** playing the right pitch class in the wrong octave or missing an accidental awards a fractional (`50%`) reward instead of breaking your combo or triggering a full mistake.
 
-### What keeps you coming back
-- **Combo multiplier:** every 10 notes in a row raises it, up to ×8. Hit pings climb in pitch as the combo grows.
-- **Flow:** clean playing fills the Flow meter. When it glows, press the **sustain pedal** for 10 seconds of double points and a golden screen. Mistakes drain the meter, so use it or lose it.
-- **Campaign:** 23 stages across five worlds (Treble Town, Bass Basement, Grand Central, Key Kingdom, Harmony Heights). Each stage awards up to ★★★, and clearing one unlocks the next.
-- **Free Play modes:**
-  - *Practice:* endless and relaxed.
-  - *Sprint:* 8 bars against the clock.
-  - *Performance:* 16 bars in tempo.
-  - *Survival:* endless, and the tempo rises every 4 bars.
-- **Daily challenge:** the same seeded music for everyone that day, with a twist such as *Accidental Storm*, *Leap Day*, *Chord Rush* or *Key of the Day*. The first clear gives bonus XP.
-- **XP, levels and titles** (Note Novice → Virtuoso), plus a **day streak**, **personal bests** and **28 achievements**.
-- **Dungeon of Discord (roguelike mode):** descend across 3 Slay-the-Spire Acts (12 steps per Act) through **6 Biomes** (*Catacombs of Cacophony*, *Sunken Conservatory*, *Fungal Grotto*, *Clockwork Belfry*, *Dragon's Discord*, and *Astral Spire*) featuring unique animated canvas stages, Biome Auras, battles, elites, biome-specific **Mystery (`❓`)** encounters, guaranteed mid-floor treasure chests, campfires, merchant shops, and **9 Act Bosses** (3 per Act, previewed at the top of the Spire map).
-  - **Sight-reading navigation:** every path choice, campfire option, mystery choice, relic reward, Act Biome Portal, merchant item, pause menu, and results screen displays a note on a miniature staff — play that note on your MIDI keyboard (or computer keys) to select it without ever taking your hands off the piano!
-  - **Telegraphed Boss Intents & Shield Combat:** bosses cycle through telegraphed moves (*Heavy Slams*, *Multi-Hit Flurries*, *Fortify Shields*, *Crescendo Buffs*, *Charge*, and *Aria Drain*) with dramatic Phase 2 transitions at 50% HP. Notes still wait for you in combat, but each monster acts on a live countdown timer!
-  - Chords, accidentals, and ledger-line notes land **Critical Hits** (×1.5 damage, and ×1.5 vs Monster Shield). Wrong notes **Enrage** the monster, boosting its next attack.
-  - Filling the **Fury** meter lets you press the sustain pedal (`Space`) for a burst strike and 10 seconds of double damage.
-  - **Boss Chests & Metaprogression:** defeat Act Bosses to claim **6 Boss Relics** and open **Act Biome Portals**, unlock **4 Hero Classes** (*Knight-Bard*, *Virtuoso Blade*, *Tempo Guardian*, *Fury Maestro*), spend **Crystals** on an 11-node branching **Constellation Talent Tree** (with free Respec), unlock **16 standard relics** in the **Relic Vault**, track all **33 monsters & bosses** in the **Bestiary**, and gain permanent **Sight-Reading Resonance** bonuses from mastered notes, Pianist Level, and Campaign stars.
-- **Adaptive practice:** every note's accuracy and reading speed is tracked. Weak or unseen notes are generated more often, and the *Progress* screen shows a mastery heatmap on a piano keyboard.
-- **Learning aids:**
-  - A red "ghost" note shows where the wrong note you played sits on the staff.
-  - The note name appears after a mistake.
-  - The right key lights up on the on-screen piano.
-  - The timing window can be set from strict to very relaxed.
-  - An optional "accept any octave" setting helps on small controllers.
+### Dungeon of Discord (Roguelike Mode)
+- **8 Worlds (`W1–W8`):** choose your sight-reading curriculum from *First Notes* (5-finger C major) up through sharp/flat keys, chords, syncopation, and triads.
+- **3 Acts & 6 Biomes:** descend through 12-row branching Spire maps across *Catacombs of Cacophony*, *Sunken Conservatory*, *Fungal Grotto*, *Clockwork Belfry*, *Dragon's Discord*, and *Astral Spire*, each with animated stages, Biome Auras, Mystery (`❓`) events, treasure chests, campfires, shops, elites, and **9 Act Bosses**.
+- **63 Signature Monsters:** each monster shapes the generated music to match its theme — including trills, ostinatos, scale runs, broken arpeggios, descending laments, two-hand pendulums, retrograde/inverted echoes, blues licks, harmonic minor runs, tritones, twelve-tone rows, and tone clusters.
+- **Live Combat Mechanics:**
+  - **Battle-Start Fog:** play the displayed grand-staff prompt notes (including the key's accidentals in non-C keys) to clear the fog and begin the synced countdown.
+  - **Per-Hit Shield & Critical Hits:** hitting notes builds Shield to block telegraphed monster intents; chords, accidentals, and ledger-line notes land **Critical Hits** (×1.5 damage).
+  - **Dynamic Fight Ramp & Below-Pace Penalty:** fights open slightly gentler and ramp up in difficulty on every clean hit (pulling back on misses/mistakes). Missing notes while below the monster's intended pace deals immediate scaled HP damage, shown directly on the **in-focus parchment HUD** (Hero HP/Shield, Monster Intent/Timer, Monster HP, and Pace gauge bar).
+  - **Fury & Enrage:** wrong notes and misses Enrage the monster; filling Fury lets you press the sustain pedal (`Space`) for a burst strike and 10 seconds of double damage.
+- **Hands-Free Sight-Reading Menus:** map paths (laid out on a single shared staff), campfire choices, shop items, rewards, and pause menus are all selectable in any octave by playing the displayed note.
+- **Meta-Progression:** unlock **4 Hero Classes**, **22 Relics** (16 standard + 6 Boss Relics), an 11-node **Constellation Talent Tree**, a **Bestiary**, and permanent **Sight-Reading Resonance** bonuses.
 
-### Difficulty
-Choose a preset (Beginner, Easy, Medium, Hard, Virtuoso), or use **Custom** to tune each setting:
-- Staff: treble, bass or grand
-- Note range for each hand
-- Allowed key signatures
-- Largest melodic leap
-- Random accidentals
-- Rhythm complexity: quarter notes, then half/whole notes, eighths and dotted rhythms
-- Chord frequency and size
-- How often both hands play together
-- Tempo
+### Practice, Campaign & Daily Challenge
+- **Campaign:** 23 stages across five worlds (Treble Town, Bass Basement, Grand Central, Key Kingdom, Harmony Heights) with up to ★★★ per stage.
+- **Free Play:** *Practice* (endless, waiting), *Sprint* (8 bars), *Performance* (16 bars in tempo), and *Survival* (endless with rising tempo).
+- **Daily Challenge:** seeded daily music with rotating twists (*Accidental Storm*, *Leap Day*, *Chord Rush*, *Key of the Day*).
+- **Adaptive Mastery & Learning Aids:** per-note accuracy/reaction tracking biases weak notes into practice and powers a keyboard heatmap on the *Progress* screen, alongside red ghost notes, mistake-triggered note names, key highlights, configurable keyboard range (25–88 keys), and timing leniency.
 
 ## Project layout
 
-```
+```text
 src/
-  music/   theory (pitches, keys, staff positions), seeded RNG, difficulty presets, music generator, note prompt choices
-  game/    session (judging, combo, Flow, health), mastery, stages, modes, daily, rewards, achievements, profile
-  dungeon/ monsters, relics, hero classes, resonance, mystery events, combat engine, Slay-the-Spire map & run state, talent tree & camp meta-progression
-  input/   Web MIDI (with auto-reconnect), computer keyboard, input hub
-  audio/   Web Audio piano voice and sound effects
-  render/  canvas score renderer, mini-staff prompts, vector dungeon battle scene & monster art, on-screen piano
+  music/   theory (pitches, keys, staff positions), seeded RNG, difficulty presets, adaptive music generator, note prompts
+  game/    session (judging, small-error credit, combo, Flow), mastery, stages, modes, daily, rewards, achievements, profile
+  dungeon/ 8 Worlds, 6 Biomes, 63 monsters, 22 relics, 4 hero classes, resonance, combat engine, Spire map & talent tree
+  input/   Web MIDI (USB/OS), Web Bluetooth BLE-MIDI parser & GATT client, computer keyboard, input hub
+  audio/   Web Audio synthesizer, BGM themes per monster, sample-accurate synced metronome
+  render/  canvas score renderer + parchment focus HUD, mini-staff & shared map staff, vector dungeon battle scene
   ui/      app shell and screens (home, dungeon, fight, campaign, free play, game, results, progress, settings)
 ```
 
-Progress is saved in `localStorage`. Notation glyphs use the [Noto Music](https://fonts.google.com/noto/specimen/Noto+Music) font (SIL Open Font License).
-
-## Ideas for later
-- Rests, ties, 3/4 and 6/8 time, and minor keys
-- A printed-page mode: read a whole static line, then play it
-- Online leaderboards for the daily challenge
-- Ear-training and rhythm-tapping mini games
+Progress is saved in `localStorage` (`sightreader.profile.v1`). Notation glyphs use the [Noto Music](https://fonts.google.com/noto/specimen/Noto+Music) font (SIL Open Font License).
