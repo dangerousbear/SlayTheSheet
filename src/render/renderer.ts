@@ -19,6 +19,7 @@ import type { IntentKind } from '../dungeon/monsters';
 import type { EventState, GameSession, Judgment, SessionEvent } from '../game/session';
 import type { InputHub } from '../input/inputHub';
 import { GLYPH, drawGlyph } from './glyphs';
+import { noteheadXOffsets } from './miniStaff';
 
 export interface CombatHudSnapshot {
   heroHp: number;
@@ -737,6 +738,15 @@ export class GameRenderer {
     return 4 - Math.min(...positions) > Math.max(...positions) - 4;
   }
 
+  private eventStemUp(index: number, clef: Clef, positions: number[]): boolean {
+    const beam = this.beamRole(index, clef);
+    if (beam.role === 'first' || beam.role === 'second') {
+      const partnerPositions = beam.partner.event.notes.filter((n) => n.clef === clef).map((n) => this.positionOf(n));
+      return this.stemUp([...positions, ...partnerPositions]);
+    }
+    return this.stemUp(positions);
+  }
+
   /** Natural stem end (y) for a chord: 3.5 spaces from the outermost note, reaching at least the middle line. */
   private stemEnd(clef: Clef, positions: number[], up: boolean): number {
     const s = this.layout.s;
@@ -757,7 +767,7 @@ export class GameRenderer {
       this.drawGraceEvent(state, index, x, isTarget);
       return;
     }
-    const headRx = 0.62 * s;
+    const headRx = event.duration >= 4 ? 0.78 * s : 0.62 * s;
     const showNames =
       state.status !== 'hit' &&
       (this.options.noteNames === 'always' || (this.options.noteNames === 'mistakes' && state.hadMistake));
@@ -766,6 +776,11 @@ export class GameRenderer {
       const notes = event.notes.filter((n) => n.clef === clef);
       if (notes.length === 0) continue;
       const positions = notes.map((n) => this.positionOf(n));
+      const up = event.duration >= 4 ? true : this.eventStemUp(index, clef, positions);
+      const offsetAmount = 2 * headRx * 0.92;
+      const headOffsets = noteheadXOffsets(positions, up, offsetAmount);
+      const minOffset = Math.min(0, ...headOffsets);
+      const maxOffset = Math.max(0, ...headOffsets);
 
       if (isTarget) {
         const pulse = 0.5 + 0.5 * Math.sin(this.clock / 180);
@@ -784,21 +799,22 @@ export class GameRenderer {
       ctx.beginPath();
       for (const p of ledgers) {
         const y = Math.round(this.yOf(clef, p)) + 0.5;
-        ctx.moveTo(x - headRx - 0.42 * s, y);
-        ctx.lineTo(x + headRx + 0.42 * s, y);
+        ctx.moveTo(x + minOffset - headRx - 0.42 * s, y);
+        ctx.lineTo(x + maxOffset + headRx + 0.42 * s, y);
       }
       ctx.stroke();
 
-      this.drawAccidentals(notes, positions, x - headRx - 0.3 * s, (n) => this.noteColor(state, n, isTarget));
+      this.drawAccidentals(notes, positions, x + minOffset - headRx - 0.3 * s, (n) => this.noteColor(state, n, isTarget));
 
       notes.forEach((note, i) => {
+        const nx = x + headOffsets[i];
         const y = this.yOf(clef, positions[i]);
         ctx.fillStyle = this.noteColor(state, note, isTarget);
-        this.drawNotehead(x, y, event.duration);
+        this.drawNotehead(nx, y, event.duration);
         if (event.duration === 1.5 || event.duration === 3) {
           const dotY = positions[i] % 2 === 0 ? y - s / 2 : y;
           ctx.beginPath();
-          ctx.arc(x + headRx + 0.5 * s, dotY, 0.2 * s, 0, Math.PI * 2);
+          ctx.arc(x + maxOffset + headRx + 0.5 * s, dotY, 0.2 * s, 0, Math.PI * 2);
           ctx.fill();
         }
       });

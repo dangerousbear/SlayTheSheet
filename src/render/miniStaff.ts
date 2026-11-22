@@ -23,6 +23,27 @@ export interface MiniGrandStaffOptions {
   showLabel?: boolean;
 }
 
+/**
+ * Computes per-note horizontal offsets so adjacent seconds (`|posA - posB| === 1`)
+ * sit cleanly on opposite sides of the stem (or side-by-side for whole notes).
+ */
+export function noteheadXOffsets(positions: readonly number[], up: boolean, offsetAmount: number): number[] {
+  const offsets = new Array<number>(positions.length).fill(0);
+  if (positions.length <= 1) return offsets;
+  const order = positions.map((_, i) => i).sort((a, b) => (up ? positions[a] - positions[b] : positions[b] - positions[a]));
+  let lastMainPos: number | null = null;
+  for (const idx of order) {
+    const pos = positions[idx];
+    if (lastMainPos !== null && Math.abs(pos - lastMainPos) <= 1) {
+      offsets[idx] = up ? offsetAmount : -offsetAmount;
+    } else {
+      offsets[idx] = 0;
+      lastMainPos = pos;
+    }
+  }
+  return offsets;
+}
+
 export interface SharedStaffNote {
   id: string;
   xFrac: number;
@@ -290,7 +311,18 @@ export function renderMiniGrandStaff(
       }
     }
 
-    // Accidental columns so chord accidentals never overlap
+    // Stem connecting the clef's notes
+    const avgPos = items.reduce((sum, it) => sum + it.position, 0) / items.length;
+    const up = avgPos < 4;
+    const headOffsets = noteheadXOffsets(
+      items.map((it) => it.position),
+      up,
+      1.12 * s,
+    );
+    const minOffset = Math.min(0, ...headOffsets);
+    const maxOffset = Math.max(0, ...headOffsets);
+
+    // Accidental columns so chord accidentals never overlap noteheads
     const accColumns: number[][] = [];
     for (const item of [...items].sort((a, b) => b.position - a.position)) {
       const acc = key ? item.note.accidental : item.note.pitch.alter !== 0 ? item.note.pitch.alter : null;
@@ -303,12 +335,9 @@ export function renderMiniGrandStaff(
       accColumns[col].push(item.position);
       const y = bottom - (item.position * s) / 2;
       ctx.fillStyle = item.matched ? '#0f9f6e' : opts.wrongFlash ? '#d93b30' : '#1f1c2e';
-      drawMiniAccidental(ctx, acc, noteX - 0.95 * s - col * 1.1 * s, y, s);
+      drawMiniAccidental(ctx, acc, noteX + minOffset - 0.95 * s - col * 1.1 * s, y, s);
     }
 
-    // Stem connecting the clef's notes
-    const avgPos = items.reduce((sum, it) => sum + it.position, 0) / items.length;
-    const up = avgPos < 4;
     const minY = bottom - (items[items.length - 1].position * s) / 2;
     const maxY = bottom - (items[0].position * s) / 2;
     const stemX = noteX + (up ? 0.56 * s : -0.56 * s);
@@ -323,23 +352,25 @@ export function renderMiniGrandStaff(
     ctx.stroke();
 
     // Noteheads + optional note labels
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const nx = noteX + headOffsets[i];
       const y = bottom - (item.position * s) / 2;
       const ink = item.matched ? '#0f9f6e' : opts.wrongFlash ? '#d93b30' : '#1f1c2e';
       if (item.matched) {
         ctx.fillStyle = 'rgba(15, 159, 110, 0.16)';
         ctx.beginPath();
-        ctx.arc(noteX, y, 1.05 * s, 0, Math.PI * 2);
+        ctx.arc(nx, y, 1.05 * s, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.fillStyle = ink;
       ctx.beginPath();
-      ctx.ellipse(noteX, y, 0.65 * s, 0.47 * s, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(nx, y, 0.65 * s, 0.47 * s, -0.35, 0, Math.PI * 2);
       ctx.fill();
 
       if (opts.showLabel) {
         const label = pitchLabel(item.note.pitch);
-        const lx = noteX + 1.45 * s;
+        const lx = noteX + maxOffset + 1.45 * s;
         ctx.font = 'bold 10px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';

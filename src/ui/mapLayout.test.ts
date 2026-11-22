@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type MapNode, ROWS_PER_FLOOR, availableNodes, generateFloor } from '../dungeon/run';
 import { createRng } from '../music/rng';
 import { layoutSharedStaffNotes } from './dungeon';
+import { noteheadXOffsets } from '../render/miniStaff';
 
 describe('layoutSharedStaffNotes', () => {
   it('lays out 4 tightly clustered row-0 rooms along one shared staff with >= 36px separation and clear of the clef', () => {
@@ -77,5 +78,19 @@ describe('layoutSharedStaffNotes', () => {
         currentId = avail[seed % avail.length].id;
       }
     }
+  });
+});
+
+describe('noteheadXOffsets', () => {
+  it('offsets adjacent seconds (e.g. E + F) onto opposite sides of the stem while keeping clusters and thirds aligned', () => {
+    // E4 (pos 0) + F4 (pos 1) with stem up: E stays at 0, F shifts right
+    expect(noteheadXOffsets([0, 1], true, 12)).toEqual([0, 12]);
+    // E4 (pos 0) + F4 (pos 1) with stem down: F stays at 0, E shifts left
+    expect(noteheadXOffsets([0, 1], false, 12)).toEqual([-12, 0]);
+    // 3-note cluster C + D + E (0, 1, 2): outer two stay at 0, middle shifts
+    expect(noteheadXOffsets([0, 1, 2], true, 12)).toEqual([0, 12, 0]);
+    expect(noteheadXOffsets([0, 1, 2], false, 12)).toEqual([0, -12, 0]);
+    // Triad C + E + G (0, 2, 4): no offsets
+    expect(noteheadXOffsets([0, 2, 4], true, 12)).toEqual([0, 0, 0]);
   });
 });
