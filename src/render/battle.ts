@@ -395,6 +395,12 @@ export class BattleRenderer {
         }
         const label = event.crit ? `CRIT! -${event.damage}` : `-${event.damage}`;
         this.texts.push(this.float(label, mx + (Math.random() - 0.5) * 22, my - 18, color, event.crit ? 20 : 15));
+        if (event.shieldGained && event.shieldGained > 0) {
+          this.burst(hx, hy, '#38bdf8', 4);
+          this.texts.push(
+            this.float(`+${event.shieldGained} 🛡️`, hx + (Math.random() - 0.5) * 18, hy - 22, '#7dd3fc', 13),
+          );
+        }
         break;
       }
       case 'fury': {

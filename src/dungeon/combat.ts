@@ -7,6 +7,7 @@ import type { RelicId } from './relics';
 import type { HeroState } from './run';
 
 export const BASE_DAMAGE: Record<HitJudgment, number> = { perfect: 10, great: 7, good: 4 };
+export const SHIELD_JUDGMENT_MULT: Record<HitJudgment, number> = { perfect: 1.25, great: 0.72, good: 0.35 };
 export const WINDUP_MS = 1500;
 export const MAX_ENRAGE = 4;
 export const ENRAGE_STEP = 0.25;
@@ -94,6 +95,28 @@ export function heroDamage(input: DamageInput): { damage: number; crit: boolean 
   return { damage: Math.max(1, Math.round(dmg)), crit };
 }
 
+export interface ShieldInput {
+  judgment: HitJudgment;
+  durationBeats: number;
+  incomingDamage: number;
+  intervalMs: number;
+  bpm: number;
+}
+
+/**
+ * Computes hero shield gained from hitting a note event correctly.
+ * Scales incoming damage per beat by note duration and judgment so sustaining
+ * Perfect hits builds slightly more shield than an un-enraged monster deals.
+ */
+export function heroShield(input: ShieldInput): number {
+  const beatsPerAttack = Math.max(1, (input.intervalMs / 1000) * (input.bpm / 60));
+  const effBeats = input.durationBeats > 0 ? input.durationBeats : 0.35;
+  const raw = (Math.max(1, input.incomingDamage) / beatsPerAttack) * effBeats * SHIELD_JUDGMENT_MULT[input.judgment];
+  if (input.judgment === 'perfect') return Math.max(2, Math.ceil(raw));
+  if (input.judgment === 'great') return Math.max(1, Math.round(raw));
+  return Math.max(1, Math.floor(raw));
+}
+
 export function isHardEvent(event: NoteEvent): boolean {
   if (event.grace) return true;
   return event.notes.some(
@@ -102,7 +125,7 @@ export function isHardEvent(event: NoteEvent): boolean {
 }
 
 export type CombatEvent =
-  | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment; shieldDamage?: number }
+  | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment; shieldDamage?: number; shieldGained?: number }
   | { type: 'fury'; damage: number }
   | { type: 'monsterWindup' }
   | { type: 'monsterAttack'; damage: number; blocked: number; enraged: number; hits?: number; intentName?: string }
@@ -179,6 +202,16 @@ export class Combat {
             hpFraction: this.hero.hp / this.hero.maxHp,
           });
           const shieldDamage = this.applyHeroDamage(damage, crit);
+          const shieldGained = heroShield({
+            judgment: event.judgment,
+            durationBeats: event.state.event.duration,
+            incomingDamage: this.baseIntentDamage,
+            intervalMs: this.currentIntervalMs,
+            bpm: this.session.bpm,
+          });
+          if (shieldGained > 0) {
+            this.hero.shield = (this.hero.shield ?? 0) + shieldGained;
+          }
 
           const effectiveFlowMult = (this.opts.flowGainMult ?? 1) + (this.biomeId === 'clockwork' ? 0.25 : 0);
           if (effectiveFlowMult > 1 && event.judgment === 'perfect' && !this.session.flowActive) {
@@ -226,6 +259,7 @@ export class Combat {
             crit,
             judgment: event.judgment,
             ...(shieldDamage > 0 ? { shieldDamage } : {}),
+            ...(shieldGained > 0 ? { shieldGained } : {}),
           });
           this.checkVictoryOrPhase2();
           break;
@@ -284,14 +318,30 @@ export class Combat {
     const intent = this.currentIntent;
     const mult = intent.damageMult ?? 0;
     if (mult <= 0) return { perHit: 0, hits: 0, total: 0 };
+    const hits = intent.kind === 'multiHit' ? (intent.hits ?? 2) : 1;
+    return this.computeIntentDamage(mult, hits, this.enrage);
+  }
+
+  /** Un-enraged baseline incoming damage used to scale per-hit shield generation. */
+  get baseIntentDamage(): number {
+    const intent = this.currentIntent;
+    const mult = (intent.damageMult ?? 0) > 0 ? intent.damageMult! : 1;
+    const hits = intent.kind === 'multiHit' ? (intent.hits ?? 2) : 1;
+    return this.computeIntentDamage(mult, hits, 0).total;
+  }
+
+  private computeIntentDamage(
+    mult: number,
+    hits: number,
+    enrageStacks: number,
+  ): { perHit: number; hits: number; total: number } {
     const rawPerHit =
       (this.monster.damage * mult + this.monsterStrength) *
-      (1 + ENRAGE_STEP * this.enrage) *
+      (1 + ENRAGE_STEP * enrageStacks) *
       (this.biomeId === 'volcano' ? 1.15 : 1);
     let perHit = Math.round(rawPerHit);
     if (this.hero.relics.includes('armorPlate')) perHit -= 3;
     perHit = Math.max(1, perHit);
-    const hits = intent.kind === 'multiHit' ? (intent.hits ?? 2) : 1;
     return { perHit, hits, total: perHit * hits };
   }
 

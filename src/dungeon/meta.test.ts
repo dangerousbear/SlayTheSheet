@@ -6,7 +6,7 @@ import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
 import { presetById } from '../music/difficulty';
 import type { MusicSource, NoteEvent } from '../music/generator';
 import { keyByName, spellMidi } from '../music/theory';
-import { Combat, type CombatEvent, heroDamage } from './combat';
+import { Combat, type CombatEvent, heroDamage, heroShield } from './combat';
 import {
   buyUpgrade,
   createDungeonProfile,
@@ -241,24 +241,32 @@ describe('Shield, New Relics, and Class Combat Passives', () => {
     expect(run.hero.shield).toBe(11);
     expect(events.find((e) => e.type === 'monsterAttack')).toMatchObject({ damage: 0, blocked: 5 });
 
-    // Combo = 9 -> 10 triggers metronomeShield (+5 shield), and C4 (ledger) crit triggers goldenClef (+2 gold, +4 flow)
+    // Combo = 9 -> 10 triggers metronomeShield (+5 shield + 'good' hit shield after 7s wait), and C4 (ledger) crit triggers goldenClef
+    const hitShield = heroShield({
+      judgment: 'good',
+      durationBeats: 1,
+      incomingDamage: combat.baseIntentDamage,
+      intervalMs: combat.currentIntervalMs,
+      bpm: session.bpm,
+    });
     session.combo = 9;
-    session.noteOn(64); // E4 -> hits combo 10 -> +5 shield (16)
-    expect(run.hero.shield).toBe(16);
+    session.noteOn(64); // E4 -> hits combo 10 -> +5 shield + hitShield
+    expect(run.hero.shield).toBe(11 + 5 + hitShield);
 
     const goldBefore = run.hero.gold;
     const flowBefore = session.flow;
-    session.noteOn(60); // C4 ledger crit -> goldenClef (+2 gold, +4 flow)
+    session.noteOn(60); // C4 ledger crit -> goldenClef (+2 gold, +4 flow) + hitShield
     expect(run.hero.gold).toBe(goldBefore + 2);
     expect(session.flow).toBe(Math.min(FLOW_MAX, flowBefore + 7 + 4));
 
     // Resonant Heart potion grants +15 shield and +25 flow
+    const shieldPrePotion = run.hero.shield ?? 0;
     run.hero.hp = 50;
     run.hero.potions = 1;
     const flowPrePotion = session.flow;
     expect(usePotion(run.hero, session)).toBe(true);
     expect(run.hero.hp).toBe(85);
-    expect(run.hero.shield).toBe(16 + 15);
+    expect(run.hero.shield).toBe(shieldPrePotion + 15);
     expect(session.flow).toBe(Math.min(FLOW_MAX, flowPrePotion + 25));
 
     combat.destroy();

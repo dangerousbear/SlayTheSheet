@@ -589,7 +589,8 @@ export class FightController {
         audio.monsterWindup();
         break;
       case 'monsterAttack':
-        audio.monsterAttack();
+        if (event.damage === 0 && event.blocked > 0) audio.shieldBlock();
+        else audio.monsterAttack();
         break;
       case 'monsterShield':
       case 'shieldBreak':

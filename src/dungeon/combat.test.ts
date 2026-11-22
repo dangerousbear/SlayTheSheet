@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FLOW_MAX, GameSession, type SessionConfig } from '../game/session';
 import type { MusicSource, NoteEvent } from '../music/generator';
 import { keyByName, spellMidi } from '../music/theory';
-import { BattleReadyGate, Combat, type CombatEvent, heroDamage, isHardEvent } from './combat';
+import { BattleReadyGate, Combat, type CombatEvent, heroDamage, heroShield, isHardEvent } from './combat';
 import { instantiate, monsterById } from './monsters';
 import type { HeroState } from './run';
 import type { NotePrompt } from '../music/notePrompt';
@@ -303,5 +303,91 @@ describe('Combat', () => {
     anyOctave.advance(300);
     expect(anyOctave.noteOn(60)).toEqual({ outcome: 'matched', matchedIndex: 0, ready: false });
     expect(anyOctave.noteOn(52)).toEqual({ outcome: 'matched', matchedIndex: 1, ready: true });
+  });
+
+  it('scales per-hit shield with note duration and judgment so perfect play takes 0 HP damage across encounters', () => {
+    expect(heroShield({ judgment: 'perfect', durationBeats: 1, incomingDamage: 12, intervalMs: 6000, bpm: 60 })).toBe(3);
+    expect(heroShield({ judgment: 'perfect', durationBeats: 2, incomingDamage: 12, intervalMs: 6000, bpm: 60 })).toBe(5);
+    expect(heroShield({ judgment: 'great', durationBeats: 2, incomingDamage: 12, intervalMs: 6000, bpm: 60 })).toBe(3);
+    expect(heroShield({ judgment: 'good', durationBeats: 2, incomingDamage: 12, intervalMs: 6000, bpm: 60 })).toBe(1);
+    expect(heroShield({ judgment: 'perfect', durationBeats: 0, incomingDamage: 10, intervalMs: 6000, bpm: 60 })).toBe(2);
+
+    const simulatePerfectRun = (monsterId: string, duration: number, bpm: number) => {
+      let nextBeat = 0;
+      let nextId = 1;
+      const steadySource: MusicSource = {
+        key: keyByName('C'),
+        clefs: ['treble'],
+        generateBars: (bars) => {
+          const out: NoteEvent[] = [];
+          const perBar = Math.round(4 / duration);
+          for (let b = 0; b < bars; b++) {
+            for (let i = 0; i < perBar; i++) {
+              out.push({
+                id: nextId++,
+                beat: nextBeat + i * duration,
+                duration,
+                notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }],
+              });
+            }
+            nextBeat += 4;
+          }
+          return out;
+        },
+      };
+      const session = new GameSession(
+        config({ mode: 'tempo', bpm, leadInBeats: 0 }),
+        steadySource,
+      );
+      const hero = makeHero({ hp: 80, maxHp: 80 });
+      const combat = new Combat(session, hero, instantiate(monsterById(monsterId), 0, 1), { damageMult: 1 });
+      const log: CombatEvent[] = [];
+      combat.on((e) => log.push(e));
+
+      let safety = 0;
+      while (combat.outcome === null && safety < 20000) {
+        safety++;
+        session.update(10);
+        combat.update(10);
+        while (session.target && !session.target.event.grace && session.beat >= session.target.event.beat - 0.001) {
+          const beforeId = session.target.event.id;
+          session.noteOn(session.target.event.notes[0].midi);
+          if (session.target?.event.id === beforeId) break;
+        }
+      }
+      combat.destroy();
+      return { hero, combat, log };
+    };
+
+    for (const [id, dur, bpm] of [
+      ['offkey-slime', 1, 54],
+      ['discordia-dragon', 2, 68],
+      ['seraph-silence', 1, 72],
+      ['grand-metronome', 0.5, 80],
+    ] as const) {
+      const { hero, combat, log } = simulatePerfectRun(id, dur, bpm);
+      expect(combat.outcome).toBe('victory');
+      expect(hero.hp).toBe(80);
+      expect(log.some((e) => e.type === 'heroStrike' && (e.shieldGained ?? 0) > 0)).toBe(true);
+      expect(log.every((e) => e.type !== 'monsterAttack' || e.damage === 0)).toBe(true);
+    }
+
+    // Mistakes + sluggish 'good' hits allow the enraged monster to pierce shield and deal HP damage
+    const weakSrc = source([
+      [0, 1, 64],
+      [1, 1, 65],
+      [2, 1, 67],
+      [3, 1, 69],
+    ]);
+    const sloppySession = new GameSession(config({ mode: 'wait', bpm: 60 }), weakSrc);
+    const sloppyHero = makeHero({ hp: 80, maxHp: 80 });
+    const dragon = instantiate(monsterById('discordia-dragon'), 0, 1);
+    const sloppyCombat = new Combat(sloppySession, sloppyHero, dragon, { damageMult: 1 });
+    sloppySession.noteOn(60); // wrong -> +1 Enrage & downgrades current note to 'good'
+    sloppySession.noteOn(60); // wrong -> +2 Enrage
+    sloppySession.noteOn(64); // 'good' only grants minimal shield
+    advanceBoth(sloppySession, sloppyCombat, dragon.intervalMs);
+    expect(sloppyHero.hp).toBeLessThan(80);
+    sloppyCombat.destroy();
   });
 });

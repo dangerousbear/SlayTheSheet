@@ -6,7 +6,7 @@ import type { MusicSource, NoteEvent } from '../music/generator';
 import { pickPromptNotes } from '../music/notePrompt';
 import { createRng } from '../music/rng';
 import { keyByName, spellMidi } from '../music/theory';
-import { Combat, type CombatEvent, heroDamage } from './combat';
+import { Combat, type CombatEvent, heroDamage, heroShield } from './combat';
 import { eventsForBiome } from './events';
 import { createDungeonProfile } from './meta';
 import { BIOMES, MONSTERS, biomeById, biomesForAct, bossesForAct, instantiate, monsterById } from './monsters';
@@ -186,10 +186,12 @@ describe('Boss Intents, Shield Break, Strength & Custom Phase 2', () => {
     expect(combat.monsterHp).toBeLessThan(boss.maxHp);
     expect(events.some((e) => e.type === 'shieldBreak')).toBe(true);
 
-    // Move 1: Attack (16 dmg)
+    // Move 1: Attack (16 dmg) is partially absorbed by shield gained from the 3 hits above
     expect(combat.currentIntent.kind).toBe('attack');
+    const preMoveShield = run.hero.shield ?? 0;
+    expect(preMoveShield).toBeGreaterThan(0);
     advanceBoth(session, combat, boss.intervalMs);
-    expect(run.hero.hp).toBe(150 - 16);
+    expect(run.hero.hp).toBe(150 - Math.max(0, 16 - preMoveShield));
 
     // Move 2: Charge (+3 Strength, 0.82 interval) -> Move 3: Heavy ((16*1.65 + 3) = round(29.4) = 29)
     expect(combat.currentIntent.kind).toBe('charge');
@@ -279,7 +281,14 @@ describe('Biome Auras, Boss Relics, Act Portals & Backward-Compatible Saves', ()
     const hAst = { hp: 100, maxHp: 100, shield: 0, gold: 0, potions: 0, relics: [], phoenixUsed: false };
     const cAst = new Combat(sAst, hAst, slime, { damageMult: 1, biomeId: 'astral' });
     sAst.noteOn(60);
-    expect(hAst.shield).toBe(3);
+    const astHitShield = heroShield({
+      judgment: 'perfect',
+      durationBeats: 1,
+      incomingDamage: cAst.baseIntentDamage,
+      intervalMs: cAst.currentIntervalMs,
+      bpm: sAst.bpm,
+    });
+    expect(hAst.shield).toBe(astHitShield + 3);
     cAst.destroy();
 
     const sFung = new GameSession(waitConfig(), source([[0, 1, 64]]));
@@ -351,9 +360,16 @@ describe('Biome Auras, Boss Relics, Act Portals & Backward-Compatible Saves', ()
     run.hero.hp = 50;
     run.hero.shield = 0;
     s.combo = 4;
-    s.noteOn(64); // combo 5 -> prismLens (+4 HP, +4 Shield)
+    s.noteOn(64); // combo 5 -> prismLens (+4 HP, +4 Shield) + base hit shield
+    const prismHitShield = heroShield({
+      judgment: 'perfect',
+      durationBeats: 1,
+      incomingDamage: c.baseIntentDamage,
+      intervalMs: c.currentIntervalMs,
+      bpm: s.bpm,
+    });
     expect(run.hero.hp).toBe(54);
-    expect(run.hero.shield).toBe(4);
+    expect(run.hero.shield).toBe(prismHitShield + 4);
     s.flow = FLOW_MAX;
     s.activateFlow(); // obsidianPedal +0.10 -> round(50 * 0.2) = 10 burst dmg
     expect(c.monsterHp).toBeLessThanOrEqual(30);
