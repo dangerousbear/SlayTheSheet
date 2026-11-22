@@ -30,7 +30,7 @@ export function renderCampaign(app: App): void {
     ALL_STAGES[0];
   app.audio.startBgm({
     key: keyByName(activeStage.settings.keys[0] ?? 'C'),
-    bpm: 70,
+    bpm: 64,
     style: 'explore',
   });
   const total = ALL_STAGES.length * 3;
@@ -79,7 +79,7 @@ export function renderCampaign(app: App): void {
       if (stage && !button.hasAttribute('disabled')) {
         app.audio.startBgm({
           key: keyByName(stage.settings.keys[0] ?? 'C'),
-          bpm: 70,
+          bpm: 64,
           style: 'explore',
         });
       }

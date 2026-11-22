@@ -167,7 +167,7 @@ function mountNoteChoices(
 
   const rng = createRng(opts.seed ?? randomSeed());
   const key = opts.key ?? keyByName(rng.pick(difficulty.keys.length ? difficulty.keys : ['C']));
-  app.audio.startBgm({ key, bpm: 70, style: 'explore' });
+  app.audio.startBgm({ key, bpm: 64, style: 'explore' });
 
   const prompts = pickPromptNotes(difficulty, entries.length, rng, {
     acceptAnyOctave: app.profile.settings.acceptAnyOctave,
@@ -235,7 +235,7 @@ function renderSummary(app: App, summary: RunSummary): void {
   const world = runWorld(summary);
   app.audio.startBgm({
     key: keyByName(world.base.keys[0] ?? 'C'),
-    bpm: 66,
+    bpm: 64,
     style: 'explore',
   });
   const heading =
@@ -611,7 +611,7 @@ function renderCamp(app: App): void {
 
   app.audio.startBgm({
     key: keyByName(selectedWorld.base.keys[0] ?? 'C'),
-    bpm: 70,
+    bpm: 64,
     style: 'explore',
   });
   const activeClass = heroClassById(meta.selectedClassId);

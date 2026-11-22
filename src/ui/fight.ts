@@ -1,3 +1,4 @@
+import { bgmThemeForMonster } from '../audio/monsterThemes';
 import { heroClassById } from '../dungeon/classes';
 import { BattleReadyGate, Combat, type CombatEvent } from '../dungeon/combat';
 import { syncMetaUnlocks } from '../dungeon/meta';
@@ -274,6 +275,7 @@ export class FightController {
       key: generator.key,
       bpm: this.session.bpm,
       style: def.tier === 'boss' ? 'boss' : 'battle',
+      theme: bgmThemeForMonster(def),
     });
 
     this.unsubscribers.push(

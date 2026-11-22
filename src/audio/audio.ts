@@ -3,12 +3,41 @@ import { type KeySignature, pitchInKey, pitchToMidi } from '../music/theory';
 
 export type BgmStyle = 'explore' | 'practice' | 'battle' | 'boss';
 
+export type BgmPercussion = 'none' | 'tick' | 'march' | 'heavy';
+
+/** Per-encounter musical arrangement locked to the active key signature. */
+export interface BgmTheme {
+  id: string;
+  label?: string;
+  /** Diatonic scale degrees (0 = I, 5 = vi minor, 1 = ii Dorian, etc.) across bars. */
+  progression: readonly number[];
+  /** 8-step eighth-note chord-relative degree offsets for the ostinato/arpeggio; null rests. */
+  arp: readonly (number | null)[];
+  /** 8-step eighth-note chord-relative degree offsets for bass pulse; null rests. */
+  bass: readonly (number | null)[];
+  /** Optional 16-step (2-bar) counter-melody phrase relative to the active chord degree. */
+  melody?: readonly (number | null)[];
+  padWave: OscillatorType;
+  leadWave: OscillatorType;
+  bassWave: OscillatorType;
+  padCutoff: number;
+  leadCutoff: number;
+  padAttack?: number;
+  arpDecay?: number;
+  percussion?: BgmPercussion;
+  bellOvertone?: boolean;
+  octaveBias?: -1 | 0 | 1;
+}
+
 export interface BgmOptions {
   key: KeySignature;
   bpm: number;
   style?: BgmStyle;
   intense?: boolean;
+  theme?: BgmTheme;
 }
+
+type ActiveBgmOptions = Required<Omit<BgmOptions, 'theme'>> & { theme?: BgmTheme };
 
 interface Voice {
   gain: GainNode;
@@ -16,13 +45,13 @@ interface Voice {
 }
 
 const PROGRESSIONS: Record<BgmStyle, readonly number[]> = {
-  explore: [0, 2, 5, 3], // I - iii - vi - IV
+  explore: [0, 3, 0, 4], // I - IV - I - V (warm calming major)
   practice: [0, 4, 5, 3], // I - V - vi - IV
-  battle: [5, 3, 0, 4], // vi - IV - I - V
-  boss: [5, 3, 1, 4], // vi - IV - ii - V
+  battle: [5, 3, 4, 5], // i - VI - VII - i (relative minor)
+  boss: [5, 1, 3, 2], // i - iv - VI - v (dark minor)
 };
 
-const EXPLORE_ARP = [0, 4, 7, 4];
+const EXPLORE_ARP = [0, 4, 7, 9, 7, 4, 2, 4];
 const PRACTICE_ARP = [0, 2, 4, 2];
 const BATTLE_ARP = [0, 2, 4, 7, 4, 2, 4, 5];
 
@@ -56,13 +85,13 @@ export class AudioEngine {
   private sustainDown = false;
   private noise: AudioBuffer | null = null;
 
-  private bgmOptions: Required<BgmOptions> | null = null;
+  private bgmOptions: ActiveBgmOptions | null = null;
   private bgmPaused = false;
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private bgmNextTime = 0;
 
-  get bgmState(): (Required<BgmOptions> & { paused: boolean }) | null {
+  get bgmState(): (ActiveBgmOptions & { paused: boolean }) | null {
     return this.bgmOptions ? { ...this.bgmOptions, paused: this.bgmPaused } : null;
   }
 
@@ -102,16 +131,18 @@ export class AudioEngine {
 
   startBgm(opts: BgmOptions): void {
     const nextStyle: BgmStyle = opts.style ?? 'practice';
-    const next: Required<BgmOptions> = {
+    const next: ActiveBgmOptions = {
       key: opts.key,
       bpm: Math.max(36, Math.min(180, opts.bpm)),
       style: nextStyle,
       intense: opts.intense ?? false,
+      ...(opts.theme ? { theme: opts.theme } : {}),
     };
     const sameActiveStyle = Boolean(
       this.bgmOptions &&
         !this.bgmPaused &&
         this.bgmOptions.style === nextStyle &&
+        this.bgmOptions.theme?.id === opts.theme?.id &&
         (this.bgmTimer !== null || typeof AudioContext === 'undefined'),
     );
     this.bgmOptions = next;
@@ -199,7 +230,16 @@ export class AudioEngine {
     }
   }
 
-  private scheduleBgmStep(step: number, when: number, stepDur: number, opts: Required<BgmOptions>): void {
+  private scheduleBgmStep(step: number, when: number, stepDur: number, opts: ActiveBgmOptions): void {
+    if (opts.theme) {
+      this.scheduleThemedBgmStep(step, when, stepDur, opts, opts.theme);
+      return;
+    }
+    if (opts.style === 'explore') {
+      this.scheduleExploreStep(step, when, stepDur, opts.key);
+      return;
+    }
+
     const { key, style, intense } = opts;
     const stepInBar = step % 8;
     const barIndex = Math.floor(step / 8) % 4;
@@ -207,46 +247,37 @@ export class AudioEngine {
 
     // 1. Warm sustained pad chord at start of every bar
     if (stepInBar === 0) {
-      const padLevel = style === 'explore' ? 0.022 : intense ? 0.036 : 0.028;
-      const padCutoff = style === 'explore' ? 460 : 560;
+      const padLevel = intense ? 0.036 : 0.028;
       const padDur = stepDur * 7.6;
       for (const iv of [0, 2, 4]) {
         const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 67);
-        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', padCutoff, 0.16);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', 560, 0.16);
       }
     }
 
     // 2. Soft bass root/fifth pulse
     const bassBeat =
       stepInBar === 0 ||
-      (style !== 'explore' && stepInBar === 4) ||
-      (style !== 'practice' && style !== 'explore' && stepInBar === 6) ||
+      stepInBar === 4 ||
+      (style !== 'practice' && stepInBar === 6) ||
       (style === 'boss' && intense && stepInBar === 2);
     if (bassBeat) {
       const degree = stepInBar === 4 ? chordDeg + 4 : chordDeg;
       const bassMidi = fitRegister(degreeMidi(key, 2, degree), 36, 51);
-      const bassDur = Math.max(0.14, stepDur * (style === 'explore' ? 2.4 : 1.45));
-      const bassLevel = style === 'explore' ? 0.08 : intense ? 0.13 : 0.1;
+      const bassDur = Math.max(0.14, stepDur * 1.45);
+      const bassLevel = intense ? 0.13 : 0.1;
       this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, 'sine', 340, 0.015);
     }
 
     // 3. Key-locked diatonic arpeggio pluck
-    const playArp =
-      style === 'explore'
-        ? stepInBar % 2 === 0
-        : style !== 'practice' || stepInBar % 2 === 0 || (intense && stepInBar === 5);
+    const playArp = style !== 'practice' || stepInBar % 2 === 0 || (intense && stepInBar === 5);
     if (playArp) {
-      const pattern =
-        style === 'explore' ? EXPLORE_ARP : style === 'practice' ? PRACTICE_ARP : BATTLE_ARP;
-      const arpSlot =
-        style === 'explore' || style === 'practice'
-          ? Math.floor(stepInBar / 2) % pattern.length
-          : stepInBar;
+      const pattern = style === 'practice' ? PRACTICE_ARP : BATTLE_ARP;
+      const arpSlot = style === 'practice' ? Math.floor(stepInBar / 2) % pattern.length : stepInBar;
       const arpDeg = chordDeg + pattern[arpSlot];
       const arpMidi = fitRegister(degreeMidi(key, 4, arpDeg), 55, 76);
-      const arpLevel =
-        style === 'explore' ? 0.036 : style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
-      const cutoff = style === 'explore' ? 720 : intense ? 1150 : 820;
+      const arpLevel = style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
+      const cutoff = intense ? 1150 : 820;
       this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.2, arpLevel, 'triangle', cutoff, 0.01);
     }
 
@@ -255,6 +286,169 @@ export class AudioEngine {
       const hiMidi = fitRegister(degreeMidi(key, 5, stepInBar === 0 ? chordDeg + 4 : chordDeg + 7), 72, 86);
       this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.8, 0.024, 'sine', 1600, 0.02);
     }
+  }
+
+  /** Warm, unhurried major-key menu accompaniment (I - IV - I - V with gentle add9 shimmer). */
+  private scheduleExploreStep(step: number, when: number, stepDur: number, key: KeySignature): void {
+    const stepInBar = step % 8;
+    const barIndex = Math.floor(step / 8) % PROGRESSIONS.explore.length;
+    const chordDeg = PROGRESSIONS.explore[barIndex];
+
+    if (stepInBar === 0) {
+      const intervals = chordDeg === 0 || chordDeg === 3 ? [0, 2, 4, 8] : [0, 2, 4];
+      const padDur = stepDur * 7.8;
+      for (const iv of intervals) {
+        const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 69);
+        this.bgmNote(midiToFrequency(midi), when, padDur, 0.02, 'sine', 420, 0.24);
+      }
+      const bassMidi = fitRegister(degreeMidi(key, 2, chordDeg), 36, 51);
+      this.bgmNote(midiToFrequency(bassMidi), when, stepDur * 4.2, 0.075, 'sine', 300, 0.025);
+    }
+
+    if (stepInBar % 2 === 0) {
+      const slot = Math.floor(step / 2) % EXPLORE_ARP.length;
+      const arpMidi = fitRegister(degreeMidi(key, 4, chordDeg + EXPLORE_ARP[slot]), 57, 79);
+      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 2.1, 0.028, 'triangle', 660, 0.018);
+    }
+  }
+
+  /** Per-monster battle arrangement locked to the active fight KeySignature. */
+  private scheduleThemedBgmStep(
+    step: number,
+    when: number,
+    stepDur: number,
+    opts: ActiveBgmOptions,
+    theme: BgmTheme,
+  ): void {
+    const { key, style, intense } = opts;
+    const stepInBar = step % 8;
+    const barIndex = Math.floor(step / 8) % theme.progression.length;
+    const chordDeg = theme.progression[barIndex];
+    const octShift = (theme.octaveBias ?? 0) * 12;
+    const harshPad = theme.padWave === 'sawtooth' || theme.padWave === 'square';
+    const harshLead = theme.leadWave === 'sawtooth' || theme.leadWave === 'square';
+
+    // 1. Sustained minor/modal pad
+    if (stepInBar === 0) {
+      const intervals = intense || style === 'boss' ? [0, 2, 4, 7] : [0, 2, 4];
+      const padLevel = (intense ? 0.032 : 0.024) * (harshPad ? 0.68 : 1);
+      const padDur = stepDur * 7.5;
+      const padAtk = theme.padAttack ?? 0.16;
+      for (const iv of intervals) {
+        const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv) + octShift, 42, 72);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, theme.padWave, theme.padCutoff, padAtk);
+      }
+    }
+
+    // 2. Monster bass pattern
+    const bassDeg = theme.bass[stepInBar % theme.bass.length];
+    if (bassDeg !== null) {
+      const bassLo = theme.octaveBias === -1 ? 31 : 34;
+      const bassHi = theme.octaveBias === -1 ? 48 : 51;
+      const bassMidi = fitRegister(degreeMidi(key, 2, chordDeg + bassDeg), bassLo, bassHi);
+      const bassDur = Math.max(0.14, stepDur * 1.35);
+      const harshBass = theme.bassWave === 'sawtooth' || theme.bassWave === 'square';
+      const bassLevel = (intense ? 0.12 : 0.095) * (harshBass ? 0.65 : 1);
+      const bassCutoff = theme.bassWave === 'sine' ? 320 : 480;
+      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, theme.bassWave, bassCutoff, 0.014);
+    }
+
+    // 3. Monster ostinato / arpeggio figure
+    const arpDeg = theme.arp[stepInBar % theme.arp.length];
+    if (arpDeg !== null) {
+      const arpMidi = fitRegister(degreeMidi(key, 4, chordDeg + arpDeg) + octShift, 50, 80);
+      const arpLevel = (intense ? 0.056 : 0.044) * (harshLead ? 0.62 : 1);
+      const arpDur = Math.max(0.09, stepDur * (theme.arpDecay ?? 1.15));
+      const cutoff = theme.leadCutoff * (intense ? 1.25 : 1);
+      this.bgmNote(midiToFrequency(arpMidi), when, arpDur, arpLevel, theme.leadWave, cutoff, 0.008);
+      if (theme.bellOvertone) {
+        this.bgmNote(midiToFrequency(arpMidi + 12), when, arpDur * 1.15, arpLevel * 0.35, 'sine', 2400, 0.005);
+      }
+    }
+
+    // 4. Monster 2-bar signature motif
+    if (theme.melody && theme.melody.length > 0) {
+      const melDeg = theme.melody[step % theme.melody.length];
+      if (melDeg !== null) {
+        const melMidi = fitRegister(degreeMidi(key, 4, chordDeg + melDeg) + octShift, 58, 84);
+        const melWave: OscillatorType = harshLead ? 'triangle' : 'sine';
+        const melLevel = intense ? 0.046 : 0.036;
+        this.bgmNote(
+          midiToFrequency(melMidi),
+          when,
+          Math.max(0.14, stepDur * 1.75),
+          melLevel,
+          melWave,
+          Math.max(760, theme.leadCutoff * 1.1),
+          0.015,
+        );
+      }
+    }
+
+    // 5. Texture percussion
+    const perc = theme.percussion ?? 'none';
+    if (perc === 'tick') {
+      if (stepInBar % 2 === 0 || (intense && stepInBar === 5)) {
+        this.bgmPerc(when, 'tick', intense ? 0.034 : 0.024);
+      }
+    } else if (perc === 'march') {
+      if (stepInBar === 0 || stepInBar === 4) {
+        this.bgmPerc(when, 'kick', intense ? 0.1 : 0.078);
+      }
+      if (stepInBar === 2 || stepInBar === 6) {
+        this.bgmPerc(when, 'snare', intense ? 0.04 : 0.028);
+      }
+      if (intense && stepInBar % 2 === 1) {
+        this.bgmPerc(when, 'tick', 0.02);
+      }
+    } else if (perc === 'heavy') {
+      if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4 || (intense && stepInBar === 6)) {
+        this.bgmPerc(when, 'kick', intense ? 0.115 : 0.09);
+      }
+      if (stepInBar === 4 || stepInBar === 6) {
+        this.bgmPerc(when, 'snare', intense ? 0.044 : 0.032);
+      }
+    }
+
+    // 6. Intense high glint (Boss Phase 2 / tempo ramp)
+    if (intense && (stepInBar === 0 || (!theme.melody && stepInBar === 4))) {
+      const hiMidi = fitRegister(degreeMidi(key, 5, stepInBar === 0 ? chordDeg + 4 : chordDeg + 7), 72, 86);
+      this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.6, theme.melody ? 0.018 : 0.024, 'sine', 1600, 0.02);
+    }
+  }
+
+  private bgmPerc(start: number, kind: 'kick' | 'tick' | 'snare', level: number): void {
+    const ctx = this.ctx;
+    const bus = this.bgmBus;
+    if (!ctx || !bus) return;
+    if (kind === 'kick') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(115, start);
+      osc.frequency.exponentialRampToValueAtTime(44, start + 0.09);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(level, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0004, start + 0.13);
+      osc.connect(gain).connect(bus);
+      osc.start(start);
+      osc.stop(start + 0.15);
+      return;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer();
+    const filter = ctx.createBiquadFilter();
+    filter.type = kind === 'tick' ? 'highpass' : 'bandpass';
+    filter.frequency.setValueAtTime(kind === 'tick' ? 2600 : 1400, start);
+    const dur = kind === 'tick' ? 0.03 : 0.085;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, start + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0004, start + dur);
+    src.connect(filter).connect(gain).connect(bus);
+    src.start(start);
+    src.stop(start + dur + 0.02);
   }
 
   private bgmNote(

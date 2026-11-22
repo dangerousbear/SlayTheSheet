@@ -209,7 +209,7 @@ export function renderFreePlay(app: App): void {
     app.profile.freePlay = { modeId, presetId, custom: hasCustom ? cloneSettings(custom) : null };
     app.audio.startBgm({
       key: keyByName(current().keys[0] ?? 'C'),
-      bpm: 70,
+      bpm: 64,
       style: 'explore',
     });
   };
