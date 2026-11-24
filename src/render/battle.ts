@@ -46,6 +46,16 @@ interface Slash {
   color: string;
 }
 
+interface Ring {
+  x: number;
+  y: number;
+  r: number;
+  vr: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
 const TRAIT_BADGE: Record<MonsterTrait, string> = {
   armored: '🛡️ Armored',
   swift: '⚡ Swift',
@@ -121,6 +131,8 @@ export class BattleRenderer {
   private lagHp: number;
   private heroLunge = 0;
   private heroHurt = 0;
+  private heroDying = 0;
+  private heroCelebrate = 0;
   private monsterLunge = 0;
   private monsterCast = 0;
   private monsterHurt = 0;
@@ -132,6 +144,7 @@ export class BattleRenderer {
   private ambient: AmbientMote[] = [];
   private texts: FloatingText[] = [];
   private slashes: Slash[] = [];
+  private rings: Ring[] = [];
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
 
@@ -340,12 +353,14 @@ export class BattleRenderer {
       lunge: this.heroLunge,
       hurt: this.heroHurt,
       fury: this.combat.hero.hp > 0 && this.furyActive,
+      dying: this.heroDying,
+      celebrate: this.heroCelebrate,
       palette: heroClassById(this.heroClassId).palette,
     });
 
     drawMonster(ctx, this.monster.def.art, this.monster.def.palette, pos.monsterX, pos.baseY, monsterSize, {
       t: this.clock,
-      windup: this.combat.windingUp ? 1 : 0,
+      windup: this.combat.outcome ? 0 : this.combat.windingUp ? 1 : 0,
       hurt: this.monsterHurt,
       dying: this.monsterDying,
       lunge: Math.max(this.monsterLunge, this.monsterCast * 0.45),
@@ -378,6 +393,9 @@ export class BattleRenderer {
         const color = event.crit ? '#fbbf24' : '#ffffff';
         this.slashes.push({ x: mx, y: my, r: Math.min(54, pos.stageH * 0.18), life: 240, maxLife: 240, color });
         this.burst(mx, my, event.crit ? '#fbbf24' : '#38bdf8', event.crit ? 18 : 10);
+        if (event.crit) {
+          this.rings.push({ x: mx, y: my, r: 12, vr: 0.24, life: 360, maxLife: 360, color: '#fbbf24' });
+        }
         if (pos.unified) {
           for (let i = 0; i < (event.crit ? 7 : 4); i++) {
             const life = 180 + Math.random() * 110;
@@ -408,6 +426,7 @@ export class BattleRenderer {
         this.monsterHurt = 1;
         this.shake = 7;
         this.slashes.push({ x: mx, y: my, r: Math.min(72, pos.stageH * 0.24), life: 360, maxLife: 360, color: '#f59e0b' });
+        this.rings.push({ x: mx, y: my, r: 14, vr: 0.3, life: 420, maxLife: 420, color: '#fbbf24' });
         this.burst(mx, my, '#fbbf24', 30);
         this.texts.push(this.float(`FURY! -${event.damage}`, mx, my - 28, '#fbbf24', 22));
         break;
@@ -416,7 +435,10 @@ export class BattleRenderer {
         this.monsterLunge = 1;
         this.heroHurt = event.damage > 0 ? 1 : 0.25;
         this.shake = event.damage > 0 ? 9 : 4;
-        if (event.damage > 0) this.vignette = 0.85;
+        if (event.damage > 0) {
+          this.vignette = 0.85;
+          this.rings.push({ x: hx, y: hy, r: 10, vr: 0.22, life: 340, maxLife: 340, color: '#ef4444' });
+        }
         this.burst(hx, hy, event.damage > 0 ? '#ef4444' : '#38bdf8', 16);
         const hitSuffix = event.hits && event.hits > 1 ? ` (×${event.hits})` : '';
         let tag: string;
@@ -478,19 +500,36 @@ export class BattleRenderer {
         break;
       }
       case 'revive': {
+        this.heroDying = 0;
+        this.rings.push({ x: hx, y: hy, r: 12, vr: 0.28, life: 520, maxLife: 520, color: '#fbbf24' });
         this.burst(hx, hy, '#fbbf24', 32);
         this.texts.push(this.banner('REVIVED!', '#fbbf24'));
         break;
       }
       case 'phase2': {
         this.shake = 9;
+        this.rings.push({ x: mx, y: my, r: 16, vr: 0.32, life: 480, maxLife: 480, color: '#ef4444' });
         this.burst(mx, my, '#ef4444', 30);
         this.texts.push(this.banner(event.title ?? 'PHASE 2!', '#ef4444'));
         break;
       }
       case 'end': {
         if (event.outcome === 'victory') {
-          this.burst(mx, my, '#fbbf24', 34);
+          this.shake = 10;
+          this.rings.push(
+            { x: mx, y: my, r: 14, vr: 0.28, life: 560, maxLife: 560, color: '#fbbf24' },
+            { x: mx, y: my, r: 8, vr: 0.18, life: 680, maxLife: 680, color: this.monster.def.palette.accent },
+          );
+          this.burst(mx, my, '#fbbf24', 24);
+          this.burst(mx, my, this.monster.def.palette.accent, 22);
+          this.texts.push(this.banner('SLAIN!', '#fbbf24'));
+        } else {
+          this.shake = 12;
+          this.vignette = 1;
+          this.rings.push({ x: hx, y: hy, r: 12, vr: 0.24, life: 640, maxLife: 640, color: '#ef4444' });
+          this.burst(hx, hy, '#ef4444', 26);
+          this.burst(hx, hy, '#94a3b8', 16);
+          this.texts.push(this.banner('FALLEN!', '#ef4444'));
         }
         break;
       }
@@ -565,7 +604,36 @@ export class BattleRenderer {
     this.monsterCast = Math.max(0, this.monsterCast - dt / 220);
     this.monsterHurt = Math.max(0, this.monsterHurt - dt / 240);
     if (this.combat.outcome === 'victory') {
-      this.monsterDying = Math.min(1, this.monsterDying + dt / 1000);
+      this.monsterDying = Math.min(1, this.monsterDying + dt / 950);
+      this.heroCelebrate = Math.min(1, this.heroCelebrate + dt / 1100);
+      if (this.monsterDying < 0.85 && Math.random() < 0.45) {
+        const pos = this.stagePositions();
+        this.particles.push({
+          x: pos.monsterX + (Math.random() - 0.5) * pos.baseSize * 0.55,
+          y: pos.monsterY + (Math.random() - 0.3) * pos.baseSize * 0.35,
+          vx: (Math.random() - 0.5) * 0.04,
+          vy: -(0.06 + Math.random() * 0.1),
+          life: 450 + Math.random() * 350,
+          maxLife: 800,
+          color: Math.random() < 0.5 ? this.monster.def.palette.accent : '#fde68a',
+          size: 2.2 + Math.random() * 2.8,
+        });
+      }
+    } else if (this.combat.outcome === 'defeat') {
+      this.heroDying = Math.min(1, this.heroDying + dt / 1050);
+      if (this.heroDying < 0.85 && Math.random() < 0.35) {
+        const pos = this.stagePositions();
+        this.particles.push({
+          x: pos.heroX + (Math.random() - 0.5) * pos.baseSize * 0.45,
+          y: pos.heroY + (Math.random() - 0.5) * pos.baseSize * 0.3,
+          vx: (Math.random() - 0.5) * 0.04,
+          vy: -(0.03 + Math.random() * 0.07),
+          life: 400 + Math.random() * 300,
+          maxLife: 700,
+          color: Math.random() < 0.65 ? '#ef4444' : '#94a3b8',
+          size: 2 + Math.random() * 2.5,
+        });
+      }
     }
 
     this.shake *= Math.pow(0.002, dt / 1000);
@@ -595,6 +663,11 @@ export class BattleRenderer {
     this.texts = this.texts.filter((t) => t.life > 0);
     for (const s of this.slashes) s.life -= dt;
     this.slashes = this.slashes.filter((s) => s.life > 0);
+    for (const r of this.rings) {
+      r.life -= dt;
+      r.r += r.vr * dt;
+    }
+    this.rings = this.rings.filter((r) => r.life > 0);
   }
 
   private buildBackdrop(): HTMLCanvasElement {
@@ -1129,6 +1202,18 @@ export class BattleRenderer {
 
   private drawEffects(): void {
     const ctx = this.ctx;
+    for (const r of this.rings) {
+      const k = Math.max(0, r.life / r.maxLife);
+      ctx.save();
+      ctx.globalAlpha = k * 0.85;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 1.5 + 3.5 * k;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const s of this.slashes) {
       const k = s.life / s.maxLife;
       ctx.save();

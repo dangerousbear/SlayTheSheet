@@ -15,6 +15,8 @@ export interface HeroAnim {
   lunge: number;
   hurt: number;
   fury: boolean;
+  dying?: number;
+  celebrate?: number;
   palette?: HeroPalette;
 }
 
@@ -82,18 +84,28 @@ export function drawHero(
   size: number,
   anim: HeroAnim,
 ): void {
-  const { t, lunge, hurt, fury, palette = DEFAULT_HERO_PALETTE } = anim;
-  const bob = Math.sin(t / 280) * size * 0.025;
-  const shiftX = Math.sin(lunge * Math.PI) * size * 0.58 - hurt * size * 0.14;
+  const { t, lunge, hurt, fury, dying = 0, celebrate = 0, palette = DEFAULT_HERO_PALETTE } = anim;
+  const fall = dying > 0 ? 1 - Math.pow(1 - Math.min(1, dying * 1.35), 2) : 0;
+  const bounce = celebrate > 0 ? Math.abs(Math.sin(celebrate * Math.PI * 2)) * size * 0.14 : 0;
+  const bob = dying > 0 ? 0 : Math.sin(t / 280) * size * 0.025 - bounce;
+  const shiftX = Math.sin(lunge * Math.PI) * size * 0.58 - hurt * size * 0.14 - fall * size * 0.18;
   const x = cx + shiftX;
-  const y = baseY + bob;
+  const y = baseY + bob + fall * size * 0.1;
 
-  const tint = (hex: string) => mixColor(hex, [248, 80, 80], hurt * 0.72);
+  const hurtAmt = Math.max(hurt, dying > 0 && dying < 0.35 ? 0.85 : 0);
+  const tint = (hex: string) => mixColor(hex, [248, 80, 80], hurtAmt * 0.72);
 
-  shadow(ctx, x, baseY, size * 0.34);
+  shadow(ctx, x, baseY, size * (0.34 + fall * 0.18));
   ctx.save();
+  if (dying > 0) {
+    ctx.globalAlpha *= Math.max(0.18, 1 - dying * 0.82);
+    const pivotY = baseY - size * 0.06;
+    ctx.translate(x, pivotY);
+    ctx.rotate(-fall * 1.45);
+    ctx.translate(-x, -pivotY);
+  }
 
-  if (fury) {
+  if (fury && dying === 0) {
     const pulse = 0.7 + 0.3 * Math.sin(t / 90);
     const aura = ctx.createRadialGradient(x, y - size * 0.48, size * 0.08, x, y - size * 0.48, size * 0.75);
     aura.addColorStop(0, `rgba(251, 191, 36, ${0.42 * pulse})`);
@@ -180,7 +192,12 @@ export function drawHero(
 
   // Sword (treble-clef hilt!)
   ctx.save();
-  const swing = lunge > 0 ? Math.sin(lunge * Math.PI) * 1.05 : Math.sin(t / 340) * 0.04;
+  const swing =
+    celebrate > 0
+      ? -0.85 - Math.sin(celebrate * Math.PI * 2) * 0.25
+      : lunge > 0
+        ? Math.sin(lunge * Math.PI) * 1.05
+        : Math.sin(t / 340) * 0.04;
   ctx.translate(x + size * 0.18, y - size * 0.44);
   ctx.rotate(-0.45 + swing);
   // Blade
@@ -217,23 +234,33 @@ export function drawMonster(
   anim: MonsterAnim,
 ): void {
   const { t, windup, hurt, dying, lunge = 0, crown = false } = anim;
-  const deathScale = 1 - dying * 0.55;
-  const effSize = size * deathScale;
-  const jitter = windup > 0 ? Math.sin(t * 0.08) * size * 0.04 * windup : 0;
-  const shiftX = jitter - Math.sin(lunge * Math.PI) * size * 0.6 + hurt * size * 0.14;
+  const collapse = dying > 0 ? Math.pow(dying, 1.15) : 0;
+  const deathWobble = dying > 0 ? Math.sin(dying * 34) * (1 - dying) * size * 0.08 : 0;
+  const effSize = size * (1 - dying * 0.12);
+  const jitter = windup > 0 && dying === 0 ? Math.sin(t * 0.08) * size * 0.04 * windup : 0;
+  const shiftX = jitter + deathWobble - Math.sin(lunge * Math.PI) * size * 0.6 + hurt * size * 0.14;
   const x = cx + shiftX;
-  const y = baseY + dying * size * 0.15;
+  const y = baseY;
 
-  const body = mixColor(palette.body, [255, 255, 255], hurt * 0.78);
-  const accent = mixColor(palette.accent, [255, 255, 255], hurt * 0.7);
-  const eye = mixColor(palette.eye, [255, 255, 255], hurt * 0.5);
+  const flashAmt = Math.max(hurt, dying > 0 && dying < 0.3 ? (1 - dying / 0.3) * 0.85 : 0);
+  const body = mixColor(palette.body, [255, 255, 255], flashAmt * 0.78);
+  const accent = mixColor(palette.accent, [255, 255, 255], flashAmt * 0.7);
+  const eye = mixColor(palette.eye, [255, 255, 255], flashAmt * 0.5);
 
   ctx.save();
-  ctx.globalAlpha *= Math.max(0, 1 - dying);
+  ctx.globalAlpha *= Math.max(0, 1 - Math.pow(dying, 1.35));
 
-  shadow(ctx, x, baseY, effSize * 0.42);
+  shadow(ctx, x, baseY, effSize * (0.42 + collapse * 0.18));
 
-  if (windup > 0) {
+  const breathY = dying > 0 ? Math.max(0.16, 1 - collapse * 0.82) : 1 + Math.sin(t / 340) * 0.02 + windup * 0.05;
+  const breathX = dying > 0 ? 1 + collapse * 0.22 : 1 - Math.sin(t / 340) * 0.015 + windup * 0.04;
+  const tilt = dying > 0 ? collapse * 0.38 : -Math.sin(lunge * Math.PI) * 0.16;
+  ctx.translate(x, baseY);
+  ctx.rotate(tilt);
+  ctx.scale(breathX, breathY);
+  ctx.translate(-x, -baseY);
+
+  if (windup > 0 && dying === 0) {
     const pulse = 0.55 + 0.45 * Math.sin(t / 70);
     const glow = ctx.createRadialGradient(x, y - effSize * 0.45, effSize * 0.1, x, y - effSize * 0.45, effSize * 0.85);
     glow.addColorStop(0, `rgba(239, 68, 68, ${0.42 * windup * pulse})`);
