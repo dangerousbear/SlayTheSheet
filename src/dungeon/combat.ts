@@ -11,7 +11,7 @@ export const SHIELD_JUDGMENT_MULT: Record<HitJudgment, number> = { perfect: 1.25
 export const WINDUP_MS = 1500;
 export const MAX_ENRAGE = 4;
 export const ENRAGE_STEP = 0.25;
-export const FINISHING_RETRY_MS = 2800;
+export const FINISHING_RETRY_MS = 1400;
 
 export interface BattleReadyResult {
   outcome: 'ignored' | 'matched' | 'already' | 'wrong';
@@ -162,15 +162,14 @@ export function createFinishingNoteEvent(
   let indices: number[];
   const kind = ((variantIndex % 4) + 4) % 4;
   if (kind === 0) {
-    indices = [root, root + 2, root + 4]; // Tonic triad
+    indices = [root, root + 2, root + 4]; // Tonic triad (I)
   } else if (kind === 1) {
-    indices = [root, root + 7]; // Power octave
+    indices = [root, root + 7]; // Tonic power octave
   } else if (kind === 2) {
-    const vRoot = root + 4 <= maxRoot ? root + 4 : root - 3;
-    indices = [vRoot, vRoot + 2, vRoot + 4]; // Dominant triad
+    const viRoot = root - 2 >= (clef === 'bass' ? 16 : 27) ? root - 2 : root + 5 <= maxRoot ? root + 5 : root;
+    indices = [viRoot, viRoot + 2, viRoot + 4]; // Relative minor tonic triad (vi)
   } else {
-    const ivRoot = root + 3 <= maxRoot ? root + 3 : root - 4;
-    indices = [ivRoot, ivRoot + 2, ivRoot + 4]; // Subdominant triad
+    indices = [root, root + 4, root + 7]; // Open fifth + octave power chord
   }
 
   const notes: StaffNote[] = indices.map((idx) => {
@@ -196,8 +195,9 @@ export type CombatEvent =
   | { type: 'shield'; amount: number }
   | { type: 'monsterHeal'; amount: number }
   | { type: 'finishingStart' }
-  | { type: 'finishingSent' }
-  | { type: 'finishingHit'; judgment: HitJudgment }
+  | { type: 'finishingSent'; notes: readonly number[] }
+  | { type: 'finishingHit'; judgment: HitJudgment; notes: readonly number[] }
+  | { type: 'finishingMiss' }
   | { type: 'revive' }
   | { type: 'phase2'; title?: string }
   | { type: 'end'; outcome: 'victory' | 'defeat' };
@@ -254,7 +254,11 @@ export class Combat {
           if (event.state.event.finishing) {
             this.monsterHp = 0;
             this.monsterShield = 0;
-            this.emit({ type: 'finishingHit', judgment: event.judgment });
+            this.emit({
+              type: 'finishingHit',
+              judgment: event.judgment,
+              notes: event.state.event.notes.map((n) => n.midi),
+            });
             this.finish('victory');
             break;
           }
@@ -353,6 +357,7 @@ export class Combat {
           if (event.state.event.grace) break;
           if (event.state.event.finishing && this.finishing) {
             this.finishingRetryMs = FINISHING_RETRY_MS;
+            this.emit({ type: 'finishingMiss' });
           }
           const sparedByCalmMind = this.hero.relics.includes('calmMind') && this.wrongCount === 0;
           this.applyMistakeEnrage();
@@ -580,7 +585,9 @@ export class Combat {
     const injected = this.session.injectFinishingNote((id, beat) =>
       createFinishingNoteEvent(id, beat, this.session.source, variant),
     );
-    if (injected) this.emit({ type: 'finishingSent' });
+    if (injected) {
+      this.emit({ type: 'finishingSent', notes: injected.notes.map((n) => n.midi) });
+    }
   }
 
   private checkVictoryOrPhase2(): void {

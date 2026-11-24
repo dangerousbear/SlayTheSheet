@@ -521,6 +521,7 @@ export class BattleRenderer {
         break;
       }
       case 'finishingSent': {
+        this.pulseCast(0.48);
         this.rings.push({ x: mx, y: my, r: 10, vr: 0.22, life: 420, maxLife: 420, color: '#f59e0b' });
         this.burst(mx, my, '#fde68a', 12);
         this.texts.push(this.float('⚡ FINISH!', mx, my - 26, '#fbbf24', 18));

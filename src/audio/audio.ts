@@ -34,6 +34,8 @@ export interface BgmOptions {
   bpm: number;
   style?: BgmStyle;
   intense?: boolean;
+  /** When true, locks harmony onto a rising Dominant (V7) pedal that builds tension until the finishing chord resolves it. */
+  finishing?: boolean;
   theme?: BgmTheme;
 }
 
@@ -154,6 +156,7 @@ export class AudioEngine {
       bpm: Math.max(36, Math.min(180, opts.bpm)),
       style: nextStyle,
       intense: opts.intense ?? false,
+      finishing: opts.finishing ?? false,
       ...(opts.theme ? { theme: opts.theme } : {}),
     };
     const sameActiveStyle = Boolean(
@@ -291,7 +294,11 @@ export class AudioEngine {
       return;
     }
 
-    const { key, style, intense } = opts;
+    const { key, style, intense, finishing } = opts;
+    if (finishing) {
+      this.scheduleFinishingTensionStep(step, when, stepDur, opts, opts.theme);
+      return;
+    }
     const stepInBar = step % 8;
     const barIndex = Math.floor(step / 8) % 4;
     const chordDeg = PROGRESSIONS[style][barIndex];
@@ -371,7 +378,11 @@ export class AudioEngine {
     opts: ActiveBgmOptions,
     theme: BgmTheme,
   ): void {
-    const { key, style, intense } = opts;
+    const { key, style, intense, finishing } = opts;
+    if (finishing) {
+      this.scheduleFinishingTensionStep(step, when, stepDur, opts, opts.theme);
+      return;
+    }
     const stepInBar = step % 8;
     const barIndex = Math.floor(step / 8) % theme.progression.length;
     const chordDeg = theme.progression[barIndex];
@@ -465,6 +476,69 @@ export class AudioEngine {
     if (intense && (stepInBar === 0 || (!theme.melody && stepInBar === 4))) {
       const hiMidi = fitRegister(degreeMidi(key, 5, stepInBar === 0 ? chordDeg + 4 : chordDeg + 7), 72, 86);
       this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.6, theme.melody ? 0.018 : 0.024, 'sine', 1600, 0.02);
+    }
+  }
+
+  /**
+   * Dominant (V7) cadential tension pedal played while a monster is at 1 HP awaiting
+   * the player's Finishing Blow. Rises through the leading tone every bar so hitting
+   * the Tonic/Relative-Minor finishing chord produces a true harmonic resolution.
+   */
+  private scheduleFinishingTensionStep(
+    step: number,
+    when: number,
+    stepDur: number,
+    opts: ActiveBgmOptions,
+    theme?: BgmTheme,
+  ): void {
+    const { key } = opts;
+    const stepInBar = step % 8;
+    const dominantDeg = 4; // V in the active key signature
+    const padWave: OscillatorType = theme?.padWave ?? 'sawtooth';
+    const leadWave: OscillatorType = theme?.leadWave ?? 'triangle';
+    const harshPad = padWave === 'sawtooth' || padWave === 'square';
+
+    // 1. Half-bar swelling V7 / Vsus4 -> V7 dominant tension pad
+    if (stepInBar === 0 || stepInBar === 4) {
+      const intervals = stepInBar === 0 ? [0, 3, 4, 6] : [0, 2, 4, 6]; // V7sus4 -> V7
+      const padLevel = 0.036 * (harshPad ? 0.7 : 1);
+      const padCutoff = Math.max(920, (theme?.padCutoff ?? 680) * 1.35);
+      for (const iv of intervals) {
+        const midi = fitRegister(degreeMidi(key, 3, dominantDeg + iv), 46, 72);
+        this.bgmNote(midiToFrequency(midi), when, stepDur * 3.9, padLevel, padWave, padCutoff, 0.09);
+      }
+    }
+
+    // 2. Urgent 8th-note dominant pedal bass climbing through VI -> VII (leading tone) at bar end
+    const bassClimbing = [0, 0, 0, 0, 0, 0, 1, 2]; // relative to V: V..V -> VI -> VII
+    const bassMidi = fitRegister(degreeMidi(key, 2, dominantDeg + bassClimbing[stepInBar]), 35, 52);
+    this.bgmNote(
+      midiToFrequency(bassMidi),
+      when,
+      Math.max(0.11, stepDur * 0.92),
+      0.125,
+      'sawtooth',
+      540 + stepInBar * 35,
+      0.01,
+    );
+
+    // 3. Rising dominant arpeggio ascending toward the leading tone (degree 6 = 3rd of V)
+    const tensionArp = [0, 2, 4, 6, 2, 4, 6, 7];
+    const arpMidi = fitRegister(degreeMidi(key, 4, dominantDeg + tensionArp[stepInBar]), 55, 83);
+    const arpCutoff = Math.max(1350, (theme?.leadCutoff ?? 1100) * 1.3) + stepInBar * 80;
+    this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.05, 0.056, leadWave, arpCutoff, 0.006);
+
+    // 4. High leading-tone bell shimmer on beats 3 and 4
+    if (stepInBar === 4 || stepInBar === 6 || stepInBar === 7) {
+      const leadToneMidi = fitRegister(degreeMidi(key, 5, dominantDeg + (stepInBar === 7 ? 2 : 6)), 72, 88);
+      this.bgmNote(midiToFrequency(leadToneMidi), when, stepDur * 1.4, 0.026, 'sine', 2200, 0.008);
+    }
+
+    // 5. Heartbeat timpani kick + off-beat tick
+    if (stepInBar % 2 === 0) {
+      this.bgmPerc(when, 'kick', stepInBar === 0 || stepInBar === 4 ? 0.115 : 0.085);
+    } else {
+      this.bgmPerc(when, 'tick', 0.032);
     }
   }
 
@@ -883,6 +957,77 @@ export class AudioEngine {
     this.tone(147, now, 0.45, 0.08, 'sawtooth');
     this.tone(220, now + 0.04, 0.45, 0.07, 'sawtooth');
     [587, 880, 1175].forEach((f, i) => this.tone(f, now + 0.12 + i * 0.06, 0.35, 0.045, 'triangle'));
+  }
+
+  /**
+   * Played when the monster casts a Finishing Note from the right edge of the staff:
+   * a rising dominant horn swell followed by a crystalline chime preview of the chord.
+   */
+  finishingCast(key: KeySignature, notes?: readonly number[]): void {
+    const now = this.sfx();
+    if (now === null || !this.ctx || !this.master) return;
+    const domLow = fitRegister(degreeMidi(key, 2, 4), 38, 52);
+    const domHigh = domLow + 12;
+
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(midiToFrequency(domLow), now);
+    osc.frequency.exponentialRampToValueAtTime(midiToFrequency(domHigh), now + 0.32);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(360, now);
+    filter.frequency.exponentialRampToValueAtTime(3200, now + 0.32);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.18);
+    gain.gain.exponentialRampToValueAtTime(0.0006, now + 0.45);
+    osc.connect(filter).connect(gain).connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.48);
+
+    const preview =
+      notes && notes.length > 0
+        ? notes
+        : [degreeMidi(key, 4, 0), degreeMidi(key, 4, 2), degreeMidi(key, 4, 4)];
+    preview.forEach((m, i) => {
+      const f = midiToFrequency(fitRegister(m, 58, 84));
+      this.tone(f, now + 0.08 + i * 0.055, 0.38, 0.055, 'triangle');
+      this.tone(f * 2, now + 0.09 + i * 0.055, 0.26, 0.025, 'sine');
+    });
+  }
+
+  /**
+   * Grand Tonic cadential resolution played when the player strikes the Finishing Note,
+   * resolving the BGM's Dominant (V7) tension into the final chord.
+   */
+  finishingResolve(key: KeySignature, notes?: readonly number[]): void {
+    const now = this.sfx();
+    if (now === null) return;
+    this.swordHit(true);
+    const bassTonic = fitRegister(degreeMidi(key, 2, 0), 36, 48);
+    this.tone(midiToFrequency(bassTonic), now, 0.85, 0.11, 'triangle');
+    this.tone(midiToFrequency(bassTonic + 12), now + 0.01, 0.75, 0.075, 'sine');
+
+    const chord =
+      notes && notes.length > 0
+        ? notes
+        : [degreeMidi(key, 4, 0), degreeMidi(key, 4, 2), degreeMidi(key, 4, 4)];
+    chord.forEach((m, i) => {
+      const freq = midiToFrequency(m);
+      this.tone(freq, now + 0.02, 0.75, 0.065, 'triangle');
+      this.tone(freq * 2, now + 0.05 + i * 0.045, 0.55, 0.038, 'sine');
+    });
+    const highTonic = fitRegister(degreeMidi(key, 5, 0), 72, 86);
+    this.tone(midiToFrequency(highTonic), now + 0.18, 0.65, 0.055, 'sine');
+  }
+
+  /** Unresolved dominant recoil cue when a finishing note passes unplayed. */
+  finishingMiss(key?: KeySignature): void {
+    const now = this.sfx();
+    if (now === null) return;
+    const base = key ? fitRegister(degreeMidi(key, 3, 6), 52, 66) : 59;
+    this.tone(midiToFrequency(base), now, 0.24, 0.065, 'sawtooth');
+    this.tone(midiToFrequency(base - 6), now + 0.07, 0.28, 0.065, 'sawtooth');
   }
 
   private noiseBuffer(): AudioBuffer {

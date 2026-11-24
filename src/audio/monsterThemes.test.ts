@@ -176,6 +176,22 @@ describe('Monster individual music & calming major menu music', () => {
       // C major's relative minor root is A (~110 Hz / ~55 Hz / ~220 Hz)
       expect(fake.scheduledFreqs.some((f) => Math.abs(f - 110) < 2 || Math.abs(f - 55) < 2)).toBe(true);
 
+      // 3. Finishing tension mode locks onto Dominant (V7 in C major = G root ~98 Hz / ~49 Hz, leading tone B ~493.88 Hz)
+      fake.scheduledFreqs.length = 0;
+      audio.updateBgm({ finishing: true });
+      for (let step = 0; step < 8; step++) {
+        internal.scheduleBgmStep(step, step * 0.3, 0.3, internal.bgmOptions);
+      }
+      expect(fake.scheduledFreqs.some((f) => Math.abs(f - 98) < 2 || Math.abs(f - 49) < 2)).toBe(true);
+      expect(fake.scheduledFreqs.some((f) => Math.abs(f - 493.88) < 3 || Math.abs(f - 246.94) < 3)).toBe(true);
+
+      // 4. Finishing cast, miss, and resolution cadences schedule cleanly
+      const beforeSfx = fake.scheduledFreqs.length;
+      audio.finishingCast(keyByName('C'), [60, 64, 67]);
+      audio.finishingMiss(keyByName('C'));
+      audio.finishingResolve(keyByName('C'), [60, 64, 67]);
+      expect(fake.scheduledFreqs.length).toBeGreaterThan(beforeSfx + 6);
+
       audio.stopBgm();
     } finally {
       (globalThis as { AudioContext?: unknown }).AudioContext = origAudioCtx;

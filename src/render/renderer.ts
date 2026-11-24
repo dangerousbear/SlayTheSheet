@@ -785,27 +785,50 @@ export class GameRenderer {
       const maxOffset = Math.max(0, ...headOffsets);
 
       if (event.finishing && state.status === 'pending') {
-        const pulse = 0.5 + 0.5 * Math.sin(this.clock / 140);
+        const pulse = 0.5 + 0.5 * Math.sin(this.clock / 120);
         const yTop = this.yOf(clef, Math.max(...positions));
         const yBottom = this.yOf(clef, Math.min(...positions));
-        const boxX = x + minOffset - 2.0 * s;
-        const boxW = maxOffset - minOffset + 4.0 * s;
-        const boxY = yTop - 1.8 * s;
-        const boxH = yBottom - yTop + 3.6 * s;
+        const boxX = x + minOffset - 2.1 * s;
+        const boxW = maxOffset - minOffset + 4.2 * s;
+        const boxY = yTop - 1.9 * s;
+        const boxH = yBottom - yTop + 3.8 * s;
         ctx.save();
-        ctx.fillStyle = `rgba(245, 158, 11, ${0.18 + pulse * 0.14})`;
-        ctx.strokeStyle = `rgba(217, 119, 6, ${0.75 + pulse * 0.25})`;
-        ctx.lineWidth = Math.max(1.5, s * 0.18);
+
+        // Comet trail streaking from the monster on the right toward the player
+        const trailW = 4.2 * s;
+        const trailGrad = ctx.createLinearGradient(boxX + boxW * 0.5, 0, boxX + boxW + trailW, 0);
+        trailGrad.addColorStop(0, `rgba(245, 158, 11, ${0.26 + pulse * 0.12})`);
+        trailGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = trailGrad;
+        ctx.fillRect(boxX + boxW * 0.5, boxY + 0.3 * s, boxW * 0.5 + trailW, boxH - 0.6 * s);
+
+        // Outer golden-crimson glow halo
+        ctx.fillStyle = `rgba(245, 158, 11, ${0.22 + pulse * 0.16})`;
+        ctx.strokeStyle = `rgba(217, 119, 6, ${0.82 + pulse * 0.18})`;
+        ctx.lineWidth = Math.max(1.8, s * 0.2);
         ctx.beginPath();
-        ctx.roundRect(boxX, boxY, boxW, boxH, 1.1 * s);
+        ctx.roundRect(boxX, boxY, boxW, boxH, 1.15 * s);
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = `800 ${Math.max(9, Math.round(s * 1.15))}px system-ui, sans-serif`;
+        // Crisp dark-backed gold badge above the finishing chord
+        const badgeFont = Math.max(9, Math.round(s * 1.05));
+        ctx.font = `800 ${badgeFont}px system-ui, sans-serif`;
+        const badgeText = '⚡ FINISH';
+        const badgeW = ctx.measureText(badgeText).width + 1.2 * s;
+        const badgeH = badgeFont + 0.55 * s;
+        const badgeY = boxY - badgeH - 0.25 * s;
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(x - badgeW / 2, badgeY, badgeW, badgeH, badgeH / 2);
+        ctx.fill();
+        ctx.stroke();
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.fillStyle = '#b45309';
-        ctx.fillText('⚡ FINISH', x, boxY - 0.35 * s);
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(badgeText, x, badgeY + badgeH / 2 + 0.5);
         ctx.restore();
       } else if (isTarget) {
         const pulse = 0.5 + 0.5 * Math.sin(this.clock / 180);

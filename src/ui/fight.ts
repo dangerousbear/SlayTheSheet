@@ -344,6 +344,7 @@ export class FightController {
     };
 
     this.renderer = new GameRenderer($(root, '.score-canvas') as HTMLCanvasElement, this.session, app.hub, this.renderOpts);
+    this.session.finishingLeadBeats = Math.max(4, this.renderer.rightEdgeBeat - this.session.beat - 0.5);
     this.battle = new BattleRenderer(
       $(root, '.battle') as HTMLCanvasElement,
       this.combat,
@@ -585,6 +586,7 @@ export class FightController {
     const dt = this.lastFrame ? Math.min(100, now - this.lastFrame) : 16;
     this.lastFrame = now;
     if (!this.paused && this.combat.outcome === null) {
+      this.session.finishingLeadBeats = Math.max(4, this.renderer.rightEdgeBeat - this.session.beat - 0.5);
       if (this.phase === 'staging') {
         this.readyGate.advance(dt);
       } else {
@@ -720,10 +722,16 @@ export class FightController {
         audio.levelUp();
         break;
       case 'finishingStart':
-        audio.flowReady();
+        audio.updateBgm({ intense: true, finishing: true });
+        break;
+      case 'finishingSent':
+        audio.finishingCast(this.session.source.key, event.notes);
         break;
       case 'finishingHit':
-        audio.swordHit(true);
+        audio.finishingResolve(this.session.source.key, event.notes);
+        break;
+      case 'finishingMiss':
+        audio.finishingMiss(this.session.source.key);
         break;
       case 'end':
         audio.stopBgm();
