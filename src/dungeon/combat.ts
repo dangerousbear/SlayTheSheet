@@ -124,13 +124,13 @@ export interface MissPenaltyInput {
 }
 
 /**
- * Extra direct HP damage taken on a missed note when playing below the monster's
- * intended difficulty (`adaptationLevel < 0`). Returns 0 at or above intended level.
+ * Direct HP damage taken on a missed note. Deals a base fraction of monster damage
+ * at or above intended difficulty (`adaptationLevel >= 0`), and scales up further
+ * when playing below the monster's intended difficulty (`adaptationLevel < 0`).
  */
 export function missPenaltyDamage(input: MissPenaltyInput): number {
-  if (input.adaptationLevel >= 0) return 0;
-  const deficit = Math.min(1, Math.max(0, -input.adaptationLevel));
-  const scale = 0.15 + 0.95 * Math.pow(deficit, 1.2);
+  const deficit = input.adaptationLevel < 0 ? Math.min(1, Math.max(0, -input.adaptationLevel)) : 0;
+  const scale = 0.25 + 0.85 * Math.pow(deficit, 1.2);
   let dmg = Math.round(input.monsterDamage * scale);
   if (input.armorPlate) dmg -= 2;
   return Math.max(1, dmg);

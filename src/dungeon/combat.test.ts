@@ -462,10 +462,11 @@ describe('Combat', () => {
     expect(avgMs(bat, w3)).toBeLessThanOrEqual(14000);
   });
 
-  it('inflicts scaled miss-penalty HP damage when playing below the monster intended difficulty', () => {
-    // At or above intended difficulty: 0 penalty
-    expect(missPenaltyDamage({ adaptationLevel: 0, monsterDamage: 18 })).toBe(0);
-    expect(missPenaltyDamage({ adaptationLevel: 0.6, monsterDamage: 18 })).toBe(0);
+  it('inflicts miss-penalty HP damage on missed notes and scales up below intended difficulty', () => {
+    // At or above intended difficulty: base miss penalty (> 0)
+    const base = missPenaltyDamage({ adaptationLevel: 0, monsterDamage: 18 });
+    expect(base).toBeGreaterThan(0);
+    expect(missPenaltyDamage({ adaptationLevel: 0.6, monsterDamage: 18 })).toBe(base);
 
     // Deeper negative adaptation and higher monster damage strictly increase penalty
     const shallow = missPenaltyDamage({ adaptationLevel: -0.25, monsterDamage: 12 });
@@ -514,7 +515,7 @@ describe('Combat', () => {
     expect(lowLog.some((e) => e.type === 'missPenalty' && e.damage === expectedPenalty && e.adaptation === -0.8)).toBe(true);
     combatLow.destroy();
 
-    // Above intended difficulty: missed note enrages without immediate missPenalty HP drain
+    // Above intended difficulty: missed note still deals base missPenalty HP damage
     const highSession = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), missSrc(0.2));
     const highHero = makeHero({ hp: 100, maxHp: 100 });
     const combatHigh = new Combat(highSession, highHero, monster, { damageMult: 1 });
@@ -522,8 +523,10 @@ describe('Combat', () => {
     combatHigh.on((e) => highLog.push(e));
 
     advanceBoth(highSession, combatHigh, 1250);
-    expect(highHero.hp).toBe(100);
-    expect(highLog.some((e) => e.type === 'missPenalty')).toBe(false);
+    const basePenalty = missPenaltyDamage({ adaptationLevel: 0.2, monsterDamage: monster.damage });
+    expect(basePenalty).toBeGreaterThan(0);
+    expect(highHero.hp).toBe(100 - basePenalty);
+    expect(highLog.some((e) => e.type === 'missPenalty' && e.damage === basePenalty)).toBe(true);
     combatHigh.destroy();
 
     // Lethal missPenalty ends Combat in defeat cleanly (or triggers Phoenix Feather)

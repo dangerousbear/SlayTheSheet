@@ -1362,7 +1362,8 @@ export class GameRenderer {
     const bPadX = 9;
     const bGap = 8;
 
-    const paceLabel = snap.missPenalty > 0 ? '⚠ Pace' : snap.adaptation >= 0.25 ? '🔥 Pace' : '✓ Pace';
+    const paceLow = snap.adaptation < 0;
+    const paceLabel = paceLow ? '⚠ Pace' : snap.adaptation >= 0.25 ? '🔥 Pace' : '✓ Pace';
     const penaltyText = snap.missPenalty > 0 ? `Miss -${snap.missPenalty} HP` : '';
     const meterW = clamp(pw * 0.14, 72, 118);
     const meterH = 7;
@@ -1395,7 +1396,7 @@ export class GameRenderer {
     const drawPaceW = Math.min(pacePillW, px + pw - 10 - bx);
     if (drawPaceW > 40) {
       const paceBg =
-        snap.missPenalty > 0
+        paceLow
           ? snap.adaptation <= -0.5
             ? 'rgba(127, 29, 29, 0.92)'
             : 'rgba(120, 53, 15, 0.92)'
@@ -1403,12 +1404,12 @@ export class GameRenderer {
             ? 'rgba(6, 78, 59, 0.9)'
             : 'rgba(17, 24, 39, 0.88)';
       const paceBorder =
-        snap.missPenalty > 0
+        paceLow
           ? 'rgba(251, 191, 36, 0.65)'
           : snap.adaptation >= 0.25
             ? 'rgba(52, 211, 153, 0.6)'
             : 'rgba(52, 211, 153, 0.45)';
-      const paceFg = snap.missPenalty > 0 ? '#fde68a' : snap.adaptation >= 0.25 ? '#6ee7b7' : '#a7f3d0';
+      const paceFg = paceLow ? '#fde68a' : snap.adaptation >= 0.25 ? '#6ee7b7' : '#a7f3d0';
 
       ctx.fillStyle = paceBg;
       ctx.strokeStyle = paceBorder;
