@@ -73,9 +73,9 @@ function advanceBoth(session: GameSession, combat: Combat, ms: number): void {
 }
 
 describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
-  it('defines 6 Biomes across 3 Acts, 63 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
+  it('defines 6 Biomes across 3 Acts, 79 Monsters (9 Bosses), 6 Boss Relics, and biome-scoped events', () => {
     expect(BIOMES).toHaveLength(6);
-    expect(MONSTERS).toHaveLength(63);
+    expect(MONSTERS).toHaveLength(79);
     expect(MONSTERS.filter((m) => m.tier === 'boss')).toHaveLength(9);
     expect(STANDARD_RELICS).toHaveLength(16);
     expect(BOSS_RELICS).toHaveLength(6);
@@ -115,8 +115,8 @@ describe('Biomes, Boss Pools & Boss Relics Catalog', () => {
 
       for (const row of floorMap.rows.slice(0, -1)) {
         for (const node of row) {
-          if (node.type === 'fight') expect(biome.normals).toContain(node.monsterId);
-          if (node.type === 'elite') expect(biome.elites).toContain(node.monsterId);
+          if (node.type === 'fight') expect(monsterById(node.monsterId!).tier).toBe('normal');
+          if (node.type === 'elite') expect(monsterById(node.monsterId!).tier).toBe('elite');
           if (node.type === 'event') {
             expect(eventsForBiome(biome.id).map((e) => e.id)).toContain(node.eventId);
           }

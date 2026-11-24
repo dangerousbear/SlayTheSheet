@@ -338,6 +338,30 @@ export function drawMonster(
     case 'phoenix':
       drawPhoenix(ctx, x, y, effSize, t, body, accent, eye, crown);
       break;
+    case 'swarm':
+      drawSwarm(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'wyrm':
+      drawWyrm(ctx, x, y, effSize, t, body, accent, eye, crown);
+      break;
+    case 'monk':
+      drawMonk(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'mirage':
+      drawMirage(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'aberration':
+      drawAberration(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'crystal':
+      drawCrystal(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'ogre':
+      drawOgre(ctx, x, y, effSize, t, body, accent, eye);
+      break;
+    case 'gargoyle':
+      drawGargoyle(ctx, x, y, effSize, t, body, accent, eye);
+      break;
   }
 
   ctx.restore();
@@ -1960,4 +1984,351 @@ function drawPhoenix(
 
   if (crown) drawCrown(ctx, 0, -s * 0.36, s * 0.2, s * 0.12);
   ctx.restore();
+}
+
+function drawSwarm(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const bugs = [
+    [0, -0.5, 0.11, 0],
+    [-0.22, -0.62, 0.08, 1.3],
+    [0.24, -0.56, 0.085, 2.4],
+    [-0.16, -0.34, 0.075, 3.5],
+    [0.18, -0.32, 0.08, 4.7],
+    [0.02, -0.72, 0.07, 5.6],
+  ] as const;
+  for (const [bx, by, r, phase] of bugs) {
+    const px = x + s * bx + Math.sin(t * 0.008 + phase) * s * 0.05;
+    const py = y + s * by + Math.cos(t * 0.01 + phase) * s * 0.05;
+    const wing = Math.sin(t * 0.045 + phase) * s * 0.06;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.ellipse(px - s * 0.04, py - s * 0.05 + wing * 0.4, s * 0.06, s * 0.03, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(px + s * 0.05, py - s * 0.05 - wing * 0.4, s * 0.06, s * 0.03, 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.ellipse(px, py, s * r, s * r * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(px - s * r * 0.4, py - s * 0.01, s * r * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawWyrm(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+  crown: boolean,
+): void {
+  const sway = Math.sin(t / 240) * s * 0.04;
+  // Coiled serpentine body segments
+  for (let i = 4; i >= 0; i--) {
+    const segX = x + (i - 2) * s * 0.12 + Math.sin(t / 210 + i * 0.9) * s * 0.05;
+    const segY = y - s * 0.14 - i * s * 0.14;
+    const r = s * (0.11 + (4 - i) * 0.016);
+    ctx.fillStyle = i % 2 === 0 ? body : accent;
+    ctx.beginPath();
+    ctx.arc(segX, segY, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  const hx = x - s * 0.06 + sway;
+  const hy = y - s * 0.76;
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.ellipse(hx, hy, s * 0.16, s * 0.12, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Horns & whiskers
+  ctx.strokeStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(hx + s * 0.04, hy - s * 0.1);
+  ctx.lineTo(hx + s * 0.16, hy - s * 0.24);
+  ctx.moveTo(hx - s * 0.14, hy + s * 0.04);
+  ctx.quadraticCurveTo(hx - s * 0.28, hy + s * 0.1, hx - s * 0.34, hy + s * 0.02);
+  ctx.stroke();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(hx - s * 0.06, hy - s * 0.02, s * 0.036, 0, Math.PI * 2);
+  ctx.fill();
+  if (crown) drawCrown(ctx, hx, hy - s * 0.14, s * 0.22, s * 0.13);
+}
+
+function drawMonk(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const hover = Math.sin(t / 320) * s * 0.045;
+  const cy = y - s * 0.42 + hover;
+  // Floating prayer beads aura
+  for (let i = 0; i < 5; i++) {
+    const ang = t * 0.002 + (i * Math.PI * 2) / 5;
+    const bx = x + Math.cos(ang) * s * 0.34;
+    const by = cy - s * 0.06 + Math.sin(ang) * s * 0.12;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(bx, by, s * 0.038, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // Robe
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.28, cy + s * 0.28);
+  ctx.quadraticCurveTo(x, cy + s * 0.36, x + s * 0.28, cy + s * 0.28);
+  ctx.lineTo(x + s * 0.14, cy - s * 0.14);
+  ctx.lineTo(x - s * 0.14, cy - s * 0.14);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Hood & glowing eyes
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x, cy - s * 0.22, s * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0f0a1a';
+  ctx.beginPath();
+  ctx.arc(x - s * 0.02, cy - s * 0.22, s * 0.095, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.055, cy - s * 0.22, s * 0.024, 0, Math.PI * 2);
+  ctx.arc(x + s * 0.015, cy - s * 0.22, s * 0.024, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawMirage(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const wave = Math.sin(t / 220) * s * 0.05;
+  // Swirling sand funnel
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.04, y - s * 0.04);
+  ctx.quadraticCurveTo(x - s * 0.26 + wave, y - s * 0.36, x - s * 0.22, y - s * 0.68);
+  ctx.lineTo(x + s * 0.22, y - s * 0.68);
+  ctx.quadraticCurveTo(x + s * 0.26 - wave, y - s * 0.36, x + s * 0.04, y - s * 0.04);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // Crescent crown & shimmering rings
+  ctx.strokeStyle = accent;
+  ctx.beginPath();
+  ctx.ellipse(x + wave * 0.5, y - s * 0.34, s * 0.24, s * 0.06, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(x, y - s * 0.72, s * 0.14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.05, y - s * 0.72, s * 0.032, 0, Math.PI * 2);
+  ctx.arc(x + s * 0.04, y - s * 0.72, s * 0.032, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawAberration(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const hover = Math.sin(t / 250) * s * 0.04;
+  const cy = y - s * 0.5 + hover;
+  // Writhing void tentacles
+  ctx.strokeStyle = body;
+  ctx.lineWidth = Math.max(2, s * 0.05);
+  for (let i = -2; i <= 2; i++) {
+    const sway = Math.sin(t / 190 + i * 1.1) * s * 0.08;
+    ctx.beginPath();
+    ctx.moveTo(x + i * s * 0.07, cy + s * 0.12);
+    ctx.quadraticCurveTo(x + i * s * 0.12 + sway, cy + s * 0.28, x + i * s * 0.15 - sway, y - s * 0.04);
+    ctx.stroke();
+  }
+  ctx.lineWidth = Math.max(1.5, s * 0.025);
+  ctx.strokeStyle = accent;
+  // Central eldritch eye-orb
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x, cy, s * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.ellipse(x, cy, s * 0.11, s * 0.075, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0f0a1a';
+  ctx.beginPath();
+  ctx.ellipse(x, cy, s * 0.03, s * 0.065, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawCrystal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const hover = Math.sin(t / 280) * s * 0.04;
+  const cy = y - s * 0.48 + hover;
+  // Symmetrical twin floating prisms
+  for (const dir of [-1, 1]) {
+    const px = x + dir * s * 0.16;
+    const py = cy + dir * Math.sin(t / 350) * s * 0.03;
+    ctx.fillStyle = dir < 0 ? body : accent;
+    ctx.beginPath();
+    ctx.moveTo(px, py - s * 0.28);
+    ctx.lineTo(px + s * 0.12, py);
+    ctx.lineTo(px, py + s * 0.28);
+    ctx.lineTo(px - s * 0.12, py);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = eye;
+    ctx.beginPath();
+    ctx.arc(px, py - s * 0.04, s * 0.035, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawOgre(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const breathe = Math.sin(t / 300) * s * 0.02;
+  // Giant brute torso
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.28, y - s * 0.64 + breathe, s * 0.56, s * 0.54, s * 0.14);
+  ctx.fill();
+  ctx.stroke();
+  // Keyboard-studded club
+  ctx.save();
+  ctx.translate(x - s * 0.28, y - s * 0.36);
+  ctx.rotate(-0.4 + Math.sin(t / 280) * 0.08);
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.08, -s * 0.34, s * 0.16, s * 0.38, s * 0.05);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+  // Head & tusks
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.arc(x, y - s * 0.72 + breathe, s * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#fef3c7';
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dir * s * 0.06, y - s * 0.64 + breathe);
+    ctx.lineTo(x + dir * s * 0.1, y - s * 0.71 + breathe);
+    ctx.lineTo(x + dir * s * 0.13, y - s * 0.64 + breathe);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.06, y - s * 0.74 + breathe, s * 0.032, 0, Math.PI * 2);
+  ctx.arc(x + s * 0.05, y - s * 0.74 + breathe, s * 0.032, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawGargoyle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number,
+  t: number,
+  body: string,
+  accent: string,
+  eye: string,
+): void {
+  const flap = Math.sin(t / 240) * 0.12;
+  // Stone wings
+  for (const dir of [-1, 1]) {
+    ctx.save();
+    ctx.translate(x + dir * s * 0.14, y - s * 0.48);
+    ctx.rotate(dir * flap);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(dir * s * 0.34, -s * 0.22);
+    ctx.lineTo(dir * s * 0.26, s * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Crouching stone body & horned head
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.roundRect(x - s * 0.2, y - s * 0.56, s * 0.4, s * 0.48, s * 0.1);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y - s * 0.64, s * 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  // Horns
+  ctx.fillStyle = accent;
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dir * s * 0.08, y - s * 0.74);
+    ctx.lineTo(x + dir * s * 0.18, y - s * 0.9);
+    ctx.lineTo(x + dir * s * 0.14, y - s * 0.7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.fillStyle = eye;
+  ctx.beginPath();
+  ctx.arc(x - s * 0.055, y - s * 0.65, s * 0.032, 0, Math.PI * 2);
+  ctx.arc(x + s * 0.055, y - s * 0.65, s * 0.032, 0, Math.PI * 2);
+  ctx.fill();
 }

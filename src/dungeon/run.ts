@@ -16,6 +16,8 @@ import { type DungeonProfile, recordDiscoveredRelic, recordVisitedBiome } from '
 import {
   type BiomeDef,
   type BiomeId,
+  MONSTERS,
+  type MonsterArt,
   type MonsterDef,
   biomeById,
   biomesForAct,
@@ -105,6 +107,8 @@ export interface RunState {
   map: FloorMap;
   currentNodeId: string | null;
   visitedPath: string[];
+  encounteredMonsters?: string[];
+  encounteredArts?: MonsterArt[];
   hero: HeroState;
   kills: { normal: number; elite: number; boss: number };
   pendingReward: PendingReward | null;
@@ -162,9 +166,44 @@ export function runBoss(run: RunState): MonsterDef {
   return monsterById(bossId);
 }
 
-export function generateFloor(floor: number, rng: Rng, biomeId?: BiomeId): FloorMap {
+function pickUniqueMonster(
+  pool: readonly string[],
+  fallbackPool: readonly string[],
+  forbiddenIds: ReadonlySet<string>,
+  forbiddenArts: ReadonlySet<MonsterArt>,
+  rowUsedIds: ReadonlySet<string>,
+  rowUsedArts: ReadonlySet<MonsterArt>,
+  rng: Rng,
+): string {
+  for (const source of [pool, fallbackPool]) {
+    const tiers = [
+      source.filter((id) => {
+        const art = monsterById(id).art;
+        return !forbiddenIds.has(id) && !forbiddenArts.has(art) && !rowUsedIds.has(id) && !rowUsedArts.has(art);
+      }),
+      source.filter((id) => !forbiddenIds.has(id) && !forbiddenArts.has(monsterById(id).art)),
+      source.filter((id) => !forbiddenIds.has(id) && !rowUsedIds.has(id)),
+      source.filter((id) => !forbiddenIds.has(id)),
+    ];
+    for (const candidates of tiers) {
+      if (candidates.length > 0) return rng.pick(candidates);
+    }
+  }
+  return rng.pick(pool);
+}
+
+export function generateFloor(
+  floor: number,
+  rng: Rng,
+  biomeId?: BiomeId,
+  excludeIds: ReadonlySet<string> = new Set(),
+  excludeArts: ReadonlySet<MonsterArt> = new Set(),
+): FloorMap {
   const biome = biomeId ? biomeById(biomeId) : rng.pick(biomesForAct(floor));
-  const bossId = rng.pick(biome.bosses);
+  const emptySet = new Set<string>();
+  const emptyArtSet = new Set<MonsterArt>();
+  const bossFallback = MONSTERS.filter((m) => m.tier === 'boss').map((m) => m.id);
+  const bossId = pickUniqueMonster(biome.bosses, bossFallback, excludeIds, excludeArts, emptySet, emptyArtSet, rng);
   const biomeEvents = eventsForBiome(biome.id);
 
   const active: boolean[][] = Array.from({ length: ROWS_PER_FLOOR }, () => Array(MAP_COLS).fill(false));
@@ -242,10 +281,31 @@ export function generateFloor(floor: number, rng: Rng, biomeId?: BiomeId): Floor
   for (const node of rows[ROWS_PER_FLOOR - 1]) node.next.push(bossNode.id);
   rows.push([bossNode]);
 
+  const ancestorIds = new Map<string, Set<string>>();
+  const ancestorArts = new Map<string, Set<MonsterArt>>();
+  const bossArt = monsterById(bossId).art;
+
   for (let row = 0; row < ROWS_PER_FLOOR; row++) {
     const prevRow = row > 0 ? rows[row - 1] : [];
     const curRow = rows[row];
+    const rowUsedIds = new Set<string>();
+    const rowUsedArts = new Set<MonsterArt>();
+
     for (const node of curRow) {
+      const parents = prevRow.filter((p) => p.next.includes(node.id));
+      const fIds = new Set<string>(excludeIds);
+      fIds.add(bossId);
+      const fArts = new Set<MonsterArt>(excludeArts);
+      fArts.add(bossArt);
+      for (const p of parents) {
+        for (const id of ancestorIds.get(p.id) ?? []) fIds.add(id);
+        for (const art of ancestorArts.get(p.id) ?? []) fArts.add(art);
+        if (p.monsterId) {
+          fIds.add(p.monsterId);
+          fArts.add(monsterById(p.monsterId).art);
+        }
+      }
+
       let type: NodeType;
       if (row === 0) {
         type = 'fight';
@@ -254,7 +314,6 @@ export function generateFloor(floor: number, rng: Rng, biomeId?: BiomeId): Floor
       } else if (row === ROWS_PER_FLOOR - 1) {
         type = 'rest';
       } else {
-        const parents = prevRow.filter((p) => p.next.includes(node.id));
         const parentTypes = new Set(parents.map((p) => p.type));
         const siblingTypes = new Set<NodeType>();
         for (const parent of parents) {
@@ -279,9 +338,21 @@ export function generateFloor(floor: number, rng: Rng, biomeId?: BiomeId): Floor
       }
 
       node.type = type;
-      if (type === 'fight') node.monsterId = rng.pick(biome.normals);
-      else if (type === 'elite') node.monsterId = rng.pick(biome.elites);
-      else if (type === 'event') node.eventId = rng.pick(biomeEvents).id;
+      if (type === 'fight' || type === 'elite') {
+        const tier = type === 'fight' ? 'normal' : 'elite';
+        const pool = type === 'fight' ? biome.normals : biome.elites;
+        const fallbackPool = MONSTERS.filter((m) => m.tier === tier).map((m) => m.id);
+        const chosen = pickUniqueMonster(pool, fallbackPool, fIds, fArts, rowUsedIds, rowUsedArts, rng);
+        node.monsterId = chosen;
+        const chosenArt = monsterById(chosen).art;
+        rowUsedIds.add(chosen);
+        rowUsedArts.add(chosenArt);
+      } else if (type === 'event') {
+        node.eventId = rng.pick(biomeEvents).id;
+      }
+
+      ancestorIds.set(node.id, fIds);
+      ancestorArts.set(node.id, fArts);
     }
   }
 
@@ -662,6 +733,13 @@ function markVisited(run: RunState, nodeId: string): MapNode {
   run.currentNodeId = nodeId;
   run.visitedPath ??= [];
   if (run.visitedPath[run.visitedPath.length - 1] !== nodeId) run.visitedPath.push(nodeId);
+  if (node.monsterId) {
+    run.encounteredMonsters ??= [];
+    if (!run.encounteredMonsters.includes(node.monsterId)) run.encounteredMonsters.push(node.monsterId);
+    run.encounteredArts ??= [];
+    const art = monsterById(node.monsterId).art;
+    if (!run.encounteredArts.includes(art)) run.encounteredArts.push(art);
+  }
   return node;
 }
 
@@ -797,7 +875,13 @@ export function claimReward(
       run.floor++;
       const validNext =
         nextBiomeId && biomesForAct(run.floor).some((b) => b.id === nextBiomeId) ? nextBiomeId : undefined;
-      run.map = generateFloor(run.floor, createRng(run.seed + run.floor * 7919), validNext);
+      run.map = generateFloor(
+        run.floor,
+        createRng(run.seed + run.floor * 7919),
+        validNext,
+        new Set(run.encounteredMonsters ?? []),
+        new Set(run.encounteredArts ?? []),
+      );
       run.biomeId = run.map.biomeId;
       run.biomesVisited ??= [];
       if (run.biomeId && !run.biomesVisited.includes(run.biomeId)) run.biomesVisited.push(run.biomeId);

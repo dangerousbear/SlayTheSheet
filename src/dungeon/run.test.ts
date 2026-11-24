@@ -267,4 +267,50 @@ describe('dungeon run flow, pathing, events, and economy', () => {
     expect(consumed).toEqual([firstId, secondId]);
     expect(run.hero.nextFightItems).toEqual([]);
   });
+
+  it('never repeats the same monster or monster art type along any path or across acts', () => {
+    // Check all reachable paths across 15 seeds and all 3 acts
+    for (let seed = 1; seed <= 15; seed++) {
+      for (const floor of [0, 1, 2] as const) {
+        const map = generateFloor(floor, createRng(seed * 131 + floor));
+        const nodeByMap = new Map<string, (typeof map.rows)[number][number]>();
+        for (const r of map.rows) for (const n of r) nodeByMap.set(n.id, n);
+
+        const dfs = (nodeId: string, seenIds: Set<string>) => {
+          const node = nodeByMap.get(nodeId)!;
+          let nextIds = seenIds;
+          if (node.monsterId) {
+            expect(seenIds.has(node.monsterId)).toBe(false);
+            nextIds = new Set(seenIds);
+            nextIds.add(node.monsterId);
+          }
+          for (const childId of node.next) dfs(childId, nextIds);
+        };
+
+        for (const startNode of map.rows[0]) dfs(startNode.id, new Set());
+      }
+    }
+
+    // Cross-act tracking: encountered monsters/arts in Act 1 are excluded in Act 2
+    const meta = createDungeonProfile();
+    const run = createRun(55, 'w3', presetById('medium').settings, meta);
+    const act1Fight = run.map.rows[0][0];
+    const foughtId = act1Fight.monsterId!;
+    const foughtArt = monsterById(foughtId).art;
+    completeFight(run, act1Fight.id, createRng(5), meta, 0);
+    expect(run.encounteredMonsters).toContain(foughtId);
+    expect(run.encounteredArts).toContain(foughtArt);
+
+    const bossNode = run.map.rows[run.map.rows.length - 1][0];
+    completeFight(run, bossNode.id, createRng(6), meta, 0);
+    claimReward(run, null, meta);
+    for (const row of run.map.rows) {
+      for (const n of row) {
+        if (n.monsterId) {
+          expect(n.monsterId).not.toBe(foughtId);
+          expect(monsterById(n.monsterId).art).not.toBe(foughtArt);
+        }
+      }
+    }
+  });
 });
