@@ -7,6 +7,8 @@ import {
   BattleReadyGate,
   Combat,
   type CombatEvent,
+  FINISHING_RETRY_MS,
+  createFinishingNoteEvent,
   heroDamage,
   heroShield,
   isHardEvent,
@@ -177,10 +179,21 @@ describe('Combat', () => {
 
     session.noteOn(64);
     session.noteOn(64);
-    session.noteOn(64); // 30 dmg >= 25
+    session.noteOn(64); // 30 dmg >= 25 -> enters finishing blow
+    expect(combat.finishing).toBe(true);
+    expect(combat.monsterHp).toBe(1);
+    expect(combat.outcome).toBeNull();
+
+    const finishEv = session.events.find((e) => e.status === 'pending' && e.event.finishing);
+    expect(finishEv).toBeDefined();
+    session.beat = finishEv!.event.beat;
+    for (const n of finishEv!.event.notes) session.noteOn(n.midi);
+
     expect(combat.monsterHp).toBe(0);
     expect(combat.outcome).toBe('victory');
     expect(session.finished).toBe(true);
+    expect(log.some((e) => e.type === 'finishingStart')).toBe(true);
+    expect(log.some((e) => e.type === 'finishingHit')).toBe(true);
     expect(log.filter((e) => e.type === 'end')).toEqual([{ type: 'end', outcome: 'victory' }]);
     combat.destroy();
   });
@@ -360,9 +373,9 @@ describe('Combat', () => {
         session.update(10);
         combat.update(10);
         while (session.target && !session.target.event.grace && session.beat >= session.target.event.beat - 0.001) {
-          const beforeId = session.target.event.id;
-          session.noteOn(session.target.event.notes[0].midi);
-          if (session.target?.event.id === beforeId) break;
+          const ev = session.target;
+          for (const n of ev.event.notes) session.noteOn(n.midi);
+          if (session.target === ev) break;
         }
       }
       combat.destroy();
@@ -455,11 +468,11 @@ describe('Combat', () => {
     };
 
     expect(avgMs(slime, w1)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(slime, w1)).toBeLessThanOrEqual(14000);
+    expect(avgMs(slime, w1)).toBeLessThanOrEqual(16500);
     expect(avgMs(slime, w3)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(slime, w3)).toBeLessThanOrEqual(14000);
+    expect(avgMs(slime, w3)).toBeLessThanOrEqual(16500);
     expect(avgMs(bat, w3)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(bat, w3)).toBeLessThanOrEqual(14000);
+    expect(avgMs(bat, w3)).toBeLessThanOrEqual(16500);
   });
 
   it('inflicts miss-penalty HP damage on missed notes and scales up below intended difficulty', () => {
@@ -578,6 +591,72 @@ describe('Combat', () => {
     expect(hpBeforeSecond - combat.monsterHp).toBe(2);
     expect(combat.enrage).toBe(0);
     expect(log.some((e) => e.type === 'missPenalty')).toBe(false);
+    combat.destroy();
+  });
+
+  it('sends highlighted finishing triads/octaves at lethal HP and retries after a short interval if missed', () => {
+    const triad = createFinishingNoteEvent(1, 4, { key: keyByName('C'), clefs: ['treble'] }, 0);
+    const octave = createFinishingNoteEvent(2, 6, { key: keyByName('C'), clefs: ['treble'] }, 1);
+    expect(triad.finishing).toBe(true);
+    expect(triad.notes.map((n) => n.midi)).toEqual([60, 64, 67]); // C4-E4-G4 triad
+    expect(octave.finishing).toBe(true);
+    expect(octave.notes.map((n) => n.midi)).toEqual([60, 72]); // C4-C5 octave
+
+    let nextBeat = 0;
+    let nextId = 1;
+    const src: MusicSource = {
+      key: keyByName('C'),
+      clefs: ['treble'],
+      adaptationLevel: 0,
+      generateBars: () => {
+        const out: NoteEvent[] = [];
+        for (let i = 0; i < 4; i++) {
+          out.push({
+            id: nextId++,
+            beat: nextBeat++,
+            duration: 1,
+            notes: [{ pitch: spellMidi(64), midi: 64, clef: 'treble', accidental: null }],
+          });
+        }
+        return out;
+      },
+    };
+
+    const session = new GameSession(config({ mode: 'tempo', bpm: 60, leadInBeats: 0 }), src);
+    const hero = makeHero({ hp: 100, maxHp: 100 });
+    const monster = { ...instantiate(monsterById('offkey-slime'), 0, 1), maxHp: 10 };
+    const combat = new Combat(session, hero, monster, { damageMult: 1 });
+    const log: CombatEvent[] = [];
+    combat.on((e) => log.push(e));
+
+    // Hit first note -> 10 dmg >= 10 HP -> enters finishing state
+    session.noteOn(64);
+    expect(combat.finishing).toBe(true);
+    expect(combat.monsterHp).toBe(1);
+    expect(combat.outcome).toBeNull();
+    expect(log.filter((e) => e.type === 'finishingSent')).toHaveLength(1);
+
+    // Advance past the first finishing note without playing it -> monster survives and schedules retry
+    const firstFinish = session.events.find((e) => e.status === 'pending' && e.event.finishing)!;
+    expect(firstFinish).toBeDefined();
+    advanceBoth(session, combat, (firstFinish.event.beat - session.beat) * 1000 + 250);
+    expect(firstFinish.status).toBe('missed');
+    expect(combat.outcome).toBeNull();
+    expect(combat.finishing).toBe(true);
+
+    // Advance past FINISHING_RETRY_MS -> second finishing note is sent
+    advanceBoth(session, combat, FINISHING_RETRY_MS + 50);
+    expect(log.filter((e) => e.type === 'finishingSent')).toHaveLength(2);
+    const secondFinish = session.events.find((e) => e.status === 'pending' && e.event.finishing)!;
+    expect(secondFinish).toBeDefined();
+    expect(secondFinish.event.id).not.toBe(firstFinish.event.id);
+
+    // Advance to second finishing note and play all its notes -> monster dies!
+    advanceBoth(session, combat, Math.max(0, (secondFinish.event.beat - session.beat) * 1000));
+    for (const n of secondFinish.event.notes) session.noteOn(n.midi);
+    expect(combat.monsterHp).toBe(0);
+    expect(combat.outcome).toBe('victory');
+    expect(log.some((e) => e.type === 'finishingHit')).toBe(true);
     combat.destroy();
   });
 });

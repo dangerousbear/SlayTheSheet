@@ -99,6 +99,7 @@ export class GameSession {
   failed = false;
 
   private generatedBars = 0;
+  private finishingSeq = 0;
   private firstPending = 0;
   private lastTick: number;
   private targetArrivedMs: number | null = 0;
@@ -541,6 +542,40 @@ export class GameSession {
       for (const event of this.source.generateBars(count)) this.events.push(createEventState(event));
       this.generatedBars += count;
     }
+  }
+
+  /**
+   * Inserts a highlighted finishing-blow NoteEvent shortly ahead of the current beat,
+   * clearing any pending normal notes that would overlap it so it stands out cleanly.
+   */
+  injectFinishingNote(makeEvent: (id: number, beat: number) => NoteEvent): NoteEvent | null {
+    if (this.finished) return null;
+    const cutoffBeat = this.beat + 1.0;
+    const keptBefore = this.events.slice(0, this.firstPending);
+    for (let i = this.firstPending; i < this.events.length; i++) {
+      const st = this.events[i];
+      if (st.status !== 'pending' || st.event.beat < cutoffBeat) {
+        keptBefore.push(st);
+      }
+    }
+    while (keptBefore.length > this.firstPending && keptBefore[keptBefore.length - 1].event.grace) {
+      keptBefore.pop();
+    }
+    const lastKept = keptBefore[keptBefore.length - 1];
+    const minAfterKept = lastKept ? lastKept.event.beat + Math.max(1, lastKept.event.duration) : this.beat + 1.5;
+    const rawBeat = Math.max(this.beat + 1.5, minAfterKept);
+    const finishingBeat = Math.ceil(rawBeat * 2) / 2;
+    const finishingEvent = makeEvent(900_000 + (++this.finishingSeq), finishingBeat);
+    const clearUntilBeat = finishingBeat + Math.max(1, finishingEvent.duration) + 0.5;
+    const keptAfter = this.events
+      .slice(this.firstPending)
+      .filter((st) => st.status === 'pending' && st.event.beat >= clearUntilBeat);
+
+    this.events.length = 0;
+    this.events.push(...keptBefore, createEventState(finishingEvent), ...keptAfter);
+    this.advancePending();
+    this.ensureLookahead();
+    return finishingEvent;
   }
 
   private checkFinished(): void {

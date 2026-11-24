@@ -706,12 +706,14 @@ export class GameRenderer {
     if (state.status === 'missed') return COLOR.miss;
     if (state.matched.has(note.midi)) return COLOR.perfect;
     if (state.lastMistakeMs !== null && this.session.timeMs - state.lastMistakeMs < 350) return COLOR.miss;
+    if (state.event.finishing) return isTarget ? '#f59e0b' : '#d97706';
     return isTarget ? COLOR.target : COLOR.ink;
   }
 
   private eventColor(state: EventState, isTarget: boolean): string {
     if (state.status === 'hit' && state.judgment) return JUDGMENT_COLOR[state.judgment];
     if (state.status === 'missed') return COLOR.miss;
+    if (state.event.finishing) return isTarget ? '#f59e0b' : '#d97706';
     return isTarget ? COLOR.target : COLOR.ink;
   }
 
@@ -782,7 +784,30 @@ export class GameRenderer {
       const minOffset = Math.min(0, ...headOffsets);
       const maxOffset = Math.max(0, ...headOffsets);
 
-      if (isTarget) {
+      if (event.finishing && state.status === 'pending') {
+        const pulse = 0.5 + 0.5 * Math.sin(this.clock / 140);
+        const yTop = this.yOf(clef, Math.max(...positions));
+        const yBottom = this.yOf(clef, Math.min(...positions));
+        const boxX = x + minOffset - 2.0 * s;
+        const boxW = maxOffset - minOffset + 4.0 * s;
+        const boxY = yTop - 1.8 * s;
+        const boxH = yBottom - yTop + 3.6 * s;
+        ctx.save();
+        ctx.fillStyle = `rgba(245, 158, 11, ${0.18 + pulse * 0.14})`;
+        ctx.strokeStyle = `rgba(217, 119, 6, ${0.75 + pulse * 0.25})`;
+        ctx.lineWidth = Math.max(1.5, s * 0.18);
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 1.1 * s);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = `800 ${Math.max(9, Math.round(s * 1.15))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = '#b45309';
+        ctx.fillText('⚡ FINISH', x, boxY - 0.35 * s);
+        ctx.restore();
+      } else if (isTarget) {
         const pulse = 0.5 + 0.5 * Math.sin(this.clock / 180);
         ctx.fillStyle = `rgba(37, 99, 235, ${0.08 + pulse * 0.08})`;
         const yTop = this.yOf(clef, Math.max(...positions));

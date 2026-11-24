@@ -28,6 +28,7 @@ export interface NoteEvent {
   /** Length in beats (4 = whole, 2 = half, 1 = quarter, 0.5 = eighth, 1.5/3 = dotted, 0 = grace). */
   readonly duration: number;
   readonly grace?: boolean;
+  readonly finishing?: boolean;
   readonly notes: StaffNote[];
 }
 

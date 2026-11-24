@@ -1,7 +1,7 @@
 import { FLOW_MAX, type GameSession, type HitJudgment, SMALL_ERROR_REWARD_FACTOR } from '../game/session';
-import type { NoteEvent } from '../music/generator';
+import type { MusicSource, NoteEvent, StaffNote } from '../music/generator';
 import { matchesPrompt, type NotePrompt } from '../music/notePrompt';
-import { diatonicIndex, ledgerLines, staffPosition } from '../music/theory';
+import { diatonicIndex, ledgerLines, pitchInKey, pitchToMidi, staffPosition } from '../music/theory';
 import type { BiomeId, MonsterInstance, MonsterIntent } from './monsters';
 import type { RelicId } from './relics';
 import type { HeroState } from './run';
@@ -11,6 +11,7 @@ export const SHIELD_JUDGMENT_MULT: Record<HitJudgment, number> = { perfect: 1.25
 export const WINDUP_MS = 1500;
 export const MAX_ENRAGE = 4;
 export const ENRAGE_STEP = 0.25;
+export const FINISHING_RETRY_MS = 2800;
 
 export interface BattleReadyResult {
   outcome: 'ignored' | 'matched' | 'already' | 'wrong';
@@ -143,6 +144,43 @@ export function isHardEvent(event: NoteEvent): boolean {
   );
 }
 
+/**
+ * Builds a highlighted finishing-blow NoteEvent (basic diatonic triad or octave
+ * in the active key and primary clef) so the final strike feels decisive and musical.
+ */
+export function createFinishingNoteEvent(
+  id: number,
+  beat: number,
+  source: Pick<MusicSource, 'key' | 'clefs'>,
+  variantIndex = 0,
+): NoteEvent {
+  const clef = source.clefs[0] ?? 'treble';
+  const tonicStep = ((source.key.fifths * 4) % 7 + 7) % 7;
+  const root = clef === 'bass' ? 17 + ((tonicStep - 3 + 7) % 7) : 28 + tonicStep;
+  const maxRoot = clef === 'bass' ? 23 : 34;
+
+  let indices: number[];
+  const kind = ((variantIndex % 4) + 4) % 4;
+  if (kind === 0) {
+    indices = [root, root + 2, root + 4]; // Tonic triad
+  } else if (kind === 1) {
+    indices = [root, root + 7]; // Power octave
+  } else if (kind === 2) {
+    const vRoot = root + 4 <= maxRoot ? root + 4 : root - 3;
+    indices = [vRoot, vRoot + 2, vRoot + 4]; // Dominant triad
+  } else {
+    const ivRoot = root + 3 <= maxRoot ? root + 3 : root - 4;
+    indices = [ivRoot, ivRoot + 2, ivRoot + 4]; // Subdominant triad
+  }
+
+  const notes: StaffNote[] = indices.map((idx) => {
+    const pitch = pitchInKey(source.key, idx);
+    return { pitch, midi: pitchToMidi(pitch), clef, accidental: null };
+  });
+
+  return { id, beat, duration: 2, finishing: true, notes };
+}
+
 export type CombatEvent =
   | { type: 'heroStrike'; damage: number; crit: boolean; judgment: HitJudgment; shieldDamage?: number; shieldGained?: number }
   | { type: 'fury'; damage: number }
@@ -157,6 +195,9 @@ export type CombatEvent =
   | { type: 'heal'; amount: number }
   | { type: 'shield'; amount: number }
   | { type: 'monsterHeal'; amount: number }
+  | { type: 'finishingStart' }
+  | { type: 'finishingSent' }
+  | { type: 'finishingHit'; judgment: HitJudgment }
   | { type: 'revive' }
   | { type: 'phase2'; title?: string }
   | { type: 'end'; outcome: 'victory' | 'defeat' };
@@ -180,9 +221,12 @@ export class Combat {
   outcome: 'victory' | 'defeat' | null = null;
   windupSignaled = false;
   phase2 = false;
+  finishing = false;
   wrongCount = 0;
   readonly biomeId?: BiomeId;
 
+  private finishingVariant = 0;
+  private finishingRetryMs = 0;
   private readonly listeners: Array<(event: CombatEvent) => void> = [];
   private readonly unsubscribe: () => void;
 
@@ -207,6 +251,13 @@ export class Combat {
       if (this.outcome) return;
       switch (event.type) {
         case 'hit': {
+          if (event.state.event.finishing) {
+            this.monsterHp = 0;
+            this.monsterShield = 0;
+            this.emit({ type: 'finishingHit', judgment: event.judgment });
+            this.finish('victory');
+            break;
+          }
           const isSmallError = Boolean(event.smallError);
           const biomeDamageMult = this.biomeId === 'volcano' ? 1.15 : 1;
           const biomeCritBonus = this.biomeId === 'catacombs' ? 0.1 : this.biomeId === 'clockwork' ? 0.15 : 0;
@@ -300,6 +351,9 @@ export class Combat {
         }
         case 'miss': {
           if (event.state.event.grace) break;
+          if (event.state.event.finishing && this.finishing) {
+            this.finishingRetryMs = FINISHING_RETRY_MS;
+          }
           const sparedByCalmMind = this.hero.relics.includes('calmMind') && this.wrongCount === 0;
           this.applyMistakeEnrage();
           if (!sparedByCalmMind) {
@@ -407,6 +461,13 @@ export class Combat {
   update(dtMs: number): void {
     if (this.outcome) return;
     const dt = Math.max(0, dtMs);
+    if (this.finishing && this.finishingRetryMs > 0) {
+      this.finishingRetryMs -= dt;
+      if (this.finishingRetryMs <= 0) {
+        this.finishingRetryMs = 0;
+        this.sendFinishingNote();
+      }
+    }
     this.attackTimerMs -= dt;
 
     if (!this.windupSignaled && this.attackTimerMs <= WINDUP_MS) {
@@ -513,9 +574,26 @@ export class Combat {
     return 0;
   }
 
+  private sendFinishingNote(): void {
+    if (this.outcome || !this.finishing) return;
+    const variant = this.finishingVariant++;
+    const injected = this.session.injectFinishingNote((id, beat) =>
+      createFinishingNoteEvent(id, beat, this.session.source, variant),
+    );
+    if (injected) this.emit({ type: 'finishingSent' });
+  }
+
   private checkVictoryOrPhase2(): void {
     if (this.monsterHp <= 0) {
-      this.finish('victory');
+      if (!this.finishing) {
+        this.finishing = true;
+        this.monsterHp = 1;
+        this.monsterShield = 0;
+        this.emit({ type: 'finishingStart' });
+        this.sendFinishingNote();
+      } else {
+        this.monsterHp = 1;
+      }
       return;
     }
     if (this.monster.def.tier === 'boss' && !this.phase2 && this.monsterHp <= this.monster.maxHp * 0.5) {

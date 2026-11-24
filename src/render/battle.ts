@@ -513,6 +513,31 @@ export class BattleRenderer {
         this.texts.push(this.banner(event.title ?? 'PHASE 2!', '#ef4444'));
         break;
       }
+      case 'finishingStart': {
+        this.shake = 6;
+        this.rings.push({ x: mx, y: my, r: 14, vr: 0.28, life: 520, maxLife: 520, color: '#fbbf24' });
+        this.burst(mx, my, '#fbbf24', 22);
+        this.texts.push(this.banner('⚡ FINISHING BLOW!', '#fbbf24'));
+        break;
+      }
+      case 'finishingSent': {
+        this.rings.push({ x: mx, y: my, r: 10, vr: 0.22, life: 420, maxLife: 420, color: '#f59e0b' });
+        this.burst(mx, my, '#fde68a', 12);
+        this.texts.push(this.float('⚡ FINISH!', mx, my - 26, '#fbbf24', 18));
+        break;
+      }
+      case 'finishingHit': {
+        this.heroLunge = 1;
+        this.monsterHurt = 1;
+        this.shake = 12;
+        this.rings.push(
+          { x: mx, y: my, r: 18, vr: 0.38, life: 560, maxLife: 560, color: '#fbbf24' },
+          { x: mx, y: my, r: 10, vr: 0.24, life: 640, maxLife: 640, color: '#f97316' },
+        );
+        this.burst(mx, my, '#fbbf24', 36);
+        this.texts.push(this.float('FINISHER!', mx, my - 28, '#fde047', 24));
+        break;
+      }
       case 'end': {
         if (event.outcome === 'victory') {
           this.shake = 10;

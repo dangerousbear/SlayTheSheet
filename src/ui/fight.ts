@@ -719,6 +719,12 @@ export class FightController {
       case 'revive':
         audio.levelUp();
         break;
+      case 'finishingStart':
+        audio.flowReady();
+        break;
+      case 'finishingHit':
+        audio.swordHit(true);
+        break;
       case 'end':
         audio.stopBgm();
         this.el.game.classList.remove('flow-active');
