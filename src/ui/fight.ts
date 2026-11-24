@@ -1,6 +1,7 @@
 import { bgmThemeForMonster } from '../audio/monsterThemes';
 import { heroClassById } from '../dungeon/classes';
 import { BattleReadyGate, Combat, type CombatEvent, missPenaltyDamage } from '../dungeon/combat';
+import { aggregateNextFightBuffs, itemById } from '../dungeon/items';
 import { syncMetaUnlocks } from '../dungeon/meta';
 import { instantiate, monsterById } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
@@ -9,6 +10,7 @@ import {
   POTION_HEAL,
   combatOptionsFor,
   completeFight,
+  consumeNextFightItems,
   describeFightMusic,
   endRun,
   monsterFightDifficulty,
@@ -138,12 +140,20 @@ export class FightController {
     const def = monsterById(node.monsterId);
     const biome = runBiome(run);
     const world = runWorld(run);
+    const activeItems = consumeNextFightItems(run);
+    const itemBuffs = aggregateNextFightBuffs(activeItems);
+    if (activeItems.length > 0) app.save();
+
     run.difficulty.keyboardRange = app.effectiveKeyboardRange();
+    const diff = monsterFightDifficulty(run, node, def);
+    if (itemBuffs.bpmMult !== 1) {
+      diff.bpm = Math.max(36, Math.round(diff.bpm * itemBuffs.bpmMult));
+    }
     this.spec = {
       kind: 'dungeon',
       title: `W${world.index} · Act ${run.floor + 1} · ${def.name}`,
       subtitle: def.taunt,
-      difficulty: monsterFightDifficulty(run, node, def),
+      difficulty: diff,
       mode: 'tempo',
       bars: null,
       useHealth: false,
@@ -155,7 +165,7 @@ export class FightController {
     const settings = app.profile.settings;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness, {
-      initialAdaptation: -0.8,
+      initialAdaptation: itemBuffs.initialAdaptation ?? -0.8,
       adaptationProfile: 'fightRamp',
     });
     const keyInfo = describeKeySignature(generator.key);
@@ -164,7 +174,7 @@ export class FightController {
       {
         ...sessionConfigFor(this.spec, settings),
         leadInBeats: 4,
-        timingLeniency: settings.timingLeniency * world.timingLeniency,
+        timingLeniency: settings.timingLeniency * world.timingLeniency * itemBuffs.timingLeniency,
       },
       generator,
     );
@@ -218,6 +228,16 @@ export class FightController {
               <span class="countdown-bpm-pill">♩ ${this.session.bpm} BPM${this.spec.tempoRamp ? ' · 🔥 Accelerating' : ''}</span>
               ${def.music ? `<span class="countdown-style-pill">${esc(def.music.styleLabel)}</span>` : ''}
             </div>
+            ${
+              activeItems.length > 0
+                ? `<div class="countdown-style-row">${activeItems
+                    .map((id) => {
+                      const it = itemById(id);
+                      return `<span class="countdown-bpm-pill">${it.icon} ${esc(it.name)} (${esc(it.shortEffect)})</span>`;
+                    })
+                    .join('')}</div>`
+                : ''
+            }
           </div>
           <div class="battle-ready-box" data-staging-prompt>
             <div class="ready-instruction">Play these notes to clear the fog &amp; begin</div>
@@ -264,9 +284,20 @@ export class FightController {
     this.renderReadyStaff();
 
     const resonance = computeResonance(app.profile);
-    const combatOpts = combatOptionsFor(run, app.profile.dungeon, resonance);
-    const hpScale = monsterHpScale(def, this.spec.difficulty, combatOpts.damageMult);
-    const monster = instantiate(def, run.floor, timerScaleFor(run, settings, app.profile.dungeon), hpScale);
+    const baseOpts = combatOptionsFor(run, app.profile.dungeon, resonance);
+    const combatOpts = {
+      ...baseOpts,
+      damageMult: baseOpts.damageMult * itemBuffs.damageMult,
+      startShield: baseOpts.startShield + itemBuffs.startShield,
+      startFlow: baseOpts.startFlow + itemBuffs.startFlow,
+    };
+    const hpScale = monsterHpScale(def, this.spec.difficulty, baseOpts.damageMult);
+    const monster = instantiate(
+      def,
+      run.floor,
+      timerScaleFor(run, settings, app.profile.dungeon) * itemBuffs.timerScale,
+      hpScale,
+    );
     this.combat = new Combat(this.session, run.hero, monster, combatOpts);
 
     this.renderOpts = {

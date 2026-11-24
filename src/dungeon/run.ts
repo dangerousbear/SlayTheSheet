@@ -11,6 +11,7 @@ import { type Rng, createRng } from '../music/rng';
 import { d, keyByName, pitchFromDiatonic, pitchLabel } from '../music/theory';
 import { type HeroClassId, heroClassById } from './classes';
 import { eventById, eventsForBiome } from './events';
+import { FIGHT_ITEMS, type FightItemId, MAX_ITEMS, itemById } from './items';
 import { type DungeonProfile, recordDiscoveredRelic, recordVisitedBiome } from './meta';
 import {
   type BiomeDef,
@@ -61,6 +62,8 @@ export interface HeroState {
   shield?: number;
   gold: number;
   potions: number;
+  items?: FightItemId[];
+  nextFightItems?: FightItemId[];
   relics: RelicId[];
   phoenixUsed: boolean;
 }
@@ -68,6 +71,7 @@ export interface HeroState {
 export interface PendingReward {
   gold: number;
   potion: boolean;
+  item?: FightItemId;
   xp: number;
   relicChoices: RelicId[];
   title: string;
@@ -78,6 +82,8 @@ export interface ShopStock {
   nodeId: string;
   relics: RelicId[];
   sold: RelicId[];
+  items?: FightItemId[];
+  soldItems?: FightItemId[];
 }
 
 export interface ActiveEvent {
@@ -299,6 +305,8 @@ export function createRun(
     shield: 0,
     gold: cls.startGold + 15 * meta.upgrades.supplies,
     potions: Math.min(MAX_POTIONS, cls.startPotions + meta.upgrades.supplies),
+    items: [],
+    nextFightItems: [],
     relics: [],
     phoenixUsed: false,
   };
@@ -643,6 +651,10 @@ export function potionShopPrice(meta?: DungeonProfile): number {
   return Math.max(1, Math.round(POTION_PRICE * shopDiscountFor(meta)));
 }
 
+export function itemShopPrice(id: FightItemId, meta?: DungeonProfile): number {
+  return Math.max(1, Math.round(itemById(id).price * shopDiscountFor(meta)));
+}
+
 function markVisited(run: RunState, nodeId: string): MapNode {
   const node = nodeById(run, nodeId);
   if (!node) throw new Error(`Unknown node: ${nodeId}`);
@@ -733,6 +745,14 @@ export function completeFight(
   const potion = wantsPotion && run.hero.potions < MAX_POTIONS;
   if (potion) run.hero.potions++;
 
+  run.hero.items ??= [];
+  let item: FightItemId | undefined;
+  const wantsItem = !potion && ((node.type === 'elite' && rng.chance(0.6)) || (node.type === 'fight' && rng.chance(0.38)));
+  if (wantsItem && run.hero.items.length < MAX_ITEMS) {
+    item = rng.pick(FIGHT_ITEMS).id;
+    run.hero.items.push(item);
+  }
+
   const relicChoices =
     node.type === 'boss'
       ? pickBossRelics(run.hero, 3, rng)
@@ -750,6 +770,7 @@ export function completeFight(
   const reward: PendingReward = {
     gold,
     potion,
+    ...(item ? { item } : {}),
     xp,
     relicChoices,
     title,
@@ -820,10 +841,18 @@ export function rest(run: RunState, nodeId: string, choice: 'heal' | 'train', me
 
 export function openShop(run: RunState, nodeId: string, rng: Rng): ShopStock {
   markVisited(run, nodeId);
+  const itemPool = [...FIGHT_ITEMS];
+  const shopItems: FightItemId[] = [];
+  while (shopItems.length < 2 && itemPool.length > 0) {
+    const idx = rng.int(0, itemPool.length - 1);
+    shopItems.push(itemPool.splice(idx, 1)[0].id);
+  }
   const stock: ShopStock = {
     nodeId,
     relics: pickRelics(run.hero, 3, rng, run.relicPool),
     sold: [],
+    items: shopItems,
+    soldItems: [],
   };
   run.shopStock = stock;
   return stock;
@@ -849,6 +878,38 @@ export function buyPotion(run: RunState, meta?: DungeonProfile): boolean {
   run.hero.gold -= price;
   run.hero.potions++;
   return true;
+}
+
+export function buyFightItem(run: RunState, id: FightItemId, meta?: DungeonProfile): boolean {
+  const stock = run.shopStock;
+  if (!stock || !stock.items?.includes(id) || stock.soldItems?.includes(id)) return false;
+  run.hero.items ??= [];
+  if (run.hero.items.length >= MAX_ITEMS) return false;
+  const price = itemShopPrice(id, meta);
+  if (run.hero.gold < price) return false;
+  run.hero.gold -= price;
+  run.hero.items.push(id);
+  stock.soldItems ??= [];
+  stock.soldItems.push(id);
+  return true;
+}
+
+/** Activates a carried fight item at `index` so it applies to the next combat. */
+export function useFightItem(run: RunState, index: number): FightItemId | null {
+  run.hero.items ??= [];
+  run.hero.nextFightItems ??= [];
+  const id = run.hero.items[index];
+  if (!id || run.hero.nextFightItems.includes(id)) return null;
+  run.hero.items.splice(index, 1);
+  run.hero.nextFightItems.push(id);
+  return id;
+}
+
+/** Consumes and returns all queued next-fight item IDs at combat start. */
+export function consumeNextFightItems(run: RunState): FightItemId[] {
+  const active = [...(run.hero.nextFightItems ?? [])];
+  run.hero.nextFightItems = [];
+  return active;
 }
 
 export function leaveShop(run: RunState): void {

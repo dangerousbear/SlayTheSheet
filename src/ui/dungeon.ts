@@ -23,6 +23,7 @@ import {
   bossesForAct,
   monsterById,
 } from '../dungeon/monsters';
+import { MAX_ITEMS, itemById } from '../dungeon/items';
 import { BOSS_RELICS, RELICS, type RelicId, STANDARD_RELICS, relicById } from '../dungeon/relics';
 import { computeResonance } from '../dungeon/resonance';
 import {
@@ -34,6 +35,7 @@ import {
   type RunState,
   type RunSummary,
   availableNodes,
+  buyFightItem,
   buyPotion,
   buyRelic,
   claimReward,
@@ -43,6 +45,7 @@ import {
   describeFightMusic,
   endRun,
   fightDifficulty,
+  itemShopPrice,
   leaveShop,
   monsterFightDifficulty,
   monsterHpScale,
@@ -58,6 +61,7 @@ import {
   runBoss,
   runWorld,
   shopDiscountFor,
+  useFightItem,
   usePotion,
   visitTreasure,
 } from '../dungeon/run';
@@ -932,6 +936,19 @@ function renderActiveRun(app: App, run: RunState): void {
         <button class="btn potion-chip" data-use-potion ${canDrinkPotion ? '' : 'disabled'} title="Heal ${POTION_HEAL} HP">
           🧪 ${hero.potions} / ${MAX_POTIONS}
         </button>
+        ${(hero.items ?? [])
+          .map((id, idx) => {
+            const it = itemById(id);
+            const queued = (hero.nextFightItems ?? []).includes(id);
+            return `<button class="btn potion-chip" data-use-item="${idx}" ${queued ? 'disabled' : ''} title="${esc(it.description)}">${it.icon} ${esc(it.name)}</button>`;
+          })
+          .join('')}
+        ${(hero.nextFightItems ?? [])
+          .map((id) => {
+            const it = itemById(id);
+            return `<span class="pill" style="border-color:rgba(251,191,36,0.65);color:#fde68a" title="Active for next fight: ${esc(it.description)}">✨ ${it.icon} ${esc(it.shortEffect)}</span>`;
+          })
+          .join('')}
       </div>
       <div class="relic-bar">
         ${
@@ -1058,6 +1075,19 @@ function renderActiveRun(app: App, run: RunState): void {
   };
   $(app.screen, '[data-use-potion]').addEventListener('click', drinkPotion);
   app.screen.querySelector('[data-choice-potion]')?.addEventListener('click', drinkPotion);
+  for (const btn of $$(app.screen, '[data-use-item]')) {
+    btn.addEventListener('click', () => {
+      const idx = Number((btn as HTMLElement).dataset.useItem);
+      const used = useFightItem(run, idx);
+      if (used) {
+        const it = itemById(used);
+        app.audio.star(1);
+        app.toast(it.icon, `${it.name} Ready`, `Active for your next fight: ${it.shortEffect}`);
+        app.save();
+        renderDungeon(app);
+      }
+    });
+  }
   app.screen.querySelector('[data-side-midi-retry]')?.addEventListener('click', () => {
     void app.midi.retry().then((ok) => {
       if (ok) renderDungeon(app);
@@ -1433,6 +1463,7 @@ function showRewardModal(app: App, run: RunState, host: HTMLElement): void {
         <div class="reward-loot">
           ${reward.gold ? `<span class="pill">🪙 +${reward.gold} Gold</span>` : ''}
           ${reward.potion ? `<span class="pill">🧪 +1 Healing Potion</span>` : ''}
+          ${reward.item ? `<span class="pill">${itemById(reward.item).icon} +1 ${esc(itemById(reward.item).name)}</span>` : ''}
           ${reward.xp ? `<span class="pill">✨ +${reward.xp} XP</span>` : ''}
         </div>
         ${
@@ -1688,6 +1719,7 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
         <div class="reward-loot">
           <span class="pill">🪙 ${run.hero.gold} Gold</span>
           <span class="pill">🧪 ${run.hero.potions} / ${MAX_POTIONS} Potions</span>
+          <span class="pill">🎒 ${run.hero.items?.length ?? 0} / ${MAX_ITEMS} Items</span>
         </div>
         <div class="relic-choices">
           ${stock.relics
@@ -1705,6 +1737,25 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
                   </div>
                   <span class="price">${sold ? 'SOLD' : `🪙 ${price}`}</span>
                   ${canBuy ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="buy:${r.id}"></canvas>` : ''}
+                </button>`;
+            })
+            .join('')}
+          ${(stock.items ?? [])
+            .map((id) => {
+              const it = itemById(id);
+              const sold = stock.soldItems?.includes(id) ?? false;
+              const bagFull = (run.hero.items?.length ?? 0) >= MAX_ITEMS;
+              const price = itemShopPrice(id, meta);
+              const canBuy = !sold && !bagFull && run.hero.gold >= price;
+              return `
+                <button class="relic-card" data-buy-item="${it.id}" ${canBuy ? '' : 'disabled'}>
+                  <span class="icon">${it.icon}</span>
+                  <div style="flex:1">
+                    <div class="name">${esc(it.name)}</div>
+                    <div class="desc">${esc(it.description)}</div>
+                  </div>
+                  <span class="price">${sold ? 'SOLD' : bagFull ? 'FULL' : `🪙 ${price}`}</span>
+                  ${canBuy ? `<canvas class="mini-staff" width="96" height="64" data-mini-staff="buyitem:${it.id}"></canvas>` : ''}
                 </button>`;
             })
             .join('')}
@@ -1738,6 +1789,19 @@ function showShopModal(app: App, run: RunState, host: HTMLElement): void {
     };
     btn.addEventListener('click', buy);
     if (!(btn as HTMLButtonElement).disabled) entries.push({ key: `buy:${id}`, onSelect: buy });
+  }
+
+  for (const btn of $$(host, '[data-buy-item]')) {
+    const id = btn.dataset.buyItem as NonNullable<typeof stock.items>[number];
+    const buy = () => {
+      if (buyFightItem(run, id, meta)) {
+        app.audio.star(1);
+        app.save();
+        renderDungeon(app);
+      }
+    };
+    btn.addEventListener('click', buy);
+    if (!(btn as HTMLButtonElement).disabled) entries.push({ key: `buyitem:${id}`, onSelect: buy });
   }
 
   const getPotion = () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { presetById } from '../music/difficulty';
 import { createRng } from '../music/rng';
 import { eventById } from './events';
+import { aggregateNextFightBuffs } from './items';
 import { buyUpgrade, createDungeonProfile } from './meta';
 import { monsterById } from './monsters';
 import {
@@ -12,11 +13,13 @@ import {
   ROWS_PER_FLOOR,
   TREASURE_ROW,
   availableNodes,
+  buyFightItem,
   buyPotion,
   buyRelic,
   claimReward,
   closeEvent,
   completeFight,
+  consumeNextFightItems,
   createRun,
   endRun,
   generateFloor,
@@ -27,6 +30,7 @@ import {
   reachableFrom,
   resolveEvent,
   rest,
+  useFightItem,
   usePotion,
   visitTreasure,
 } from './run';
@@ -222,5 +226,45 @@ describe('dungeon run flow, pathing, events, and economy', () => {
     expect(meta.upgrades.vitality).toBe(1);
     expect(meta.crystals).toBe(25);
     expect(buyUpgrade(meta, 'vitality')).toBe(false);
+  });
+
+  it('stocks, buys, activates, and consumes next-fight items cleanly', () => {
+    const meta = createDungeonProfile();
+    const run = createRun(77, 'w3', presetById('medium').settings, meta);
+    run.hero.gold = 200;
+
+    const shop = openShop(run, availableNodes(run)[0].id, createRng(15));
+    expect(shop.items).toHaveLength(2);
+    const firstId = shop.items![0];
+    const secondId = shop.items![1];
+
+    expect(buyFightItem(run, firstId, meta)).toBe(true);
+    expect(buyFightItem(run, firstId, meta)).toBe(false); // already sold
+    expect(buyFightItem(run, secondId, meta)).toBe(true);
+    expect(run.hero.items).toEqual([firstId, secondId]);
+    leaveShop(run);
+
+    // Activate both items for the next fight
+    expect(useFightItem(run, 0)).toBe(firstId);
+    expect(useFightItem(run, 0)).toBe(secondId);
+    expect(run.hero.items).toEqual([]);
+    expect(run.hero.nextFightItems).toEqual([firstId, secondId]);
+
+    // Duplicate activation of same ID is prevented
+    run.hero.items = [firstId];
+    expect(useFightItem(run, 0)).toBeNull();
+
+    const buffs = aggregateNextFightBuffs(['aegisTonic', 'furyElixir', 'tempoMetronome', 'precisionScroll', 'harmonyChime']);
+    expect(buffs.startShield).toBe(25);
+    expect(buffs.startFlow).toBe(50);
+    expect(buffs.bpmMult).toBeCloseTo(0.85, 4);
+    expect(buffs.timerScale).toBeCloseTo(1.25, 4);
+    expect(buffs.timingLeniency).toBeCloseTo(1.3, 4);
+    expect(buffs.damageMult).toBeCloseTo(1.35 * 1.25, 4);
+    expect(buffs.initialAdaptation).toBe(0);
+
+    const consumed = consumeNextFightItems(run);
+    expect(consumed).toEqual([firstId, secondId]);
+    expect(run.hero.nextFightItems).toEqual([]);
   });
 });
