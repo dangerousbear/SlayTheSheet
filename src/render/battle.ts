@@ -3,6 +3,14 @@ import { type Combat, type CombatEvent } from '../dungeon/combat';
 import type { BiomeBackdrop, FloorTheme, IntentKind, MonsterInstance, MonsterTrait } from '../dungeon/monsters';
 import { createRng } from '../music/rng';
 import { drawHero, drawMonster } from './monsterArt';
+import {
+  drawAmbientMote,
+  drawMonsterAtmosphereAnimated,
+  drawMonsterBackdropStatic,
+  monsterStageProfile,
+  type MonsterStageProfile,
+  type StageLayoutRect,
+} from './monsterStage';
 
 interface Particle {
   x: number;
@@ -23,6 +31,7 @@ interface AmbientMote {
   size: number;
   phase: number;
   alpha: number;
+  useAccent: boolean;
 }
 
 interface FloatingText {
@@ -147,6 +156,7 @@ export class BattleRenderer {
   private rings: Ring[] = [];
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
+  private readonly stageProfile: MonsterStageProfile;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -160,6 +170,7 @@ export class BattleRenderer {
     if (!ctx) throw new Error('Canvas 2D is not available');
     this.ctx = ctx;
     this.lagHp = monster.maxHp;
+    this.stageProfile = monsterStageProfile(monster.def);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -232,6 +243,24 @@ export class BattleRenderer {
 
   setStageInsets(insets: BattleStageInsets): void {
     this.stageInsets = insets;
+    if (this.width > 1 && this.height > 1) {
+      this.backdropCache = this.buildBackdrop();
+    }
+  }
+
+  private stageLayoutRect(): StageLayoutRect {
+    const pos = this.stagePositions();
+    const insets = this.stageInsets;
+    return {
+      w: this.width,
+      h: this.height,
+      horizonY: this.height * 0.75,
+      heroX: pos.heroX,
+      monsterX: pos.monsterX,
+      leftFlankW: insets ? insets.left : this.width * 0.36,
+      rightFlankW: insets ? insets.right : this.width * 0.42,
+      topBandH: insets ? insets.top : 58,
+    };
   }
 
   /** Animates the monster casting an incoming note/chord onto the right edge of the sheet. */
@@ -601,21 +630,28 @@ export class BattleRenderer {
   }
 
   private initAmbient(): void {
-    const rng = createRng(9001);
+    const rng = createRng(9001 ^ this.stageProfile.seed);
     const kind = this.backdropKind;
-    const count = 26;
+    const drift = kind === 'conservatory' ? 'fall' : this.stageProfile.particleDrift;
+    const count = this.stageProfile.particleCount;
     this.ambient = [];
     for (let i = 0; i < count; i++) {
-      const falling = kind === 'conservatory';
-      const floating = kind === 'catacombs' || kind === 'astral';
+      const falling = drift === 'fall';
+      const floating = drift === 'float';
+      const swirl = drift === 'swirl';
       this.ambient.push({
         x: rng.next() * this.width,
         y: rng.next() * this.height * 0.85,
-        vx: (rng.next() - 0.5) * (falling ? 0.015 : 0.01),
-        vy: falling ? 0.018 + rng.next() * 0.024 : floating ? (rng.next() - 0.5) * 0.008 : -(0.012 + rng.next() * 0.02),
-        size: kind === 'conservatory' ? 1.5 + rng.next() * 2.5 : 1.2 + rng.next() * 2.2,
+        vx: (rng.next() - 0.5) * (swirl ? 0.024 : falling ? 0.015 : 0.012),
+        vy: falling
+          ? 0.018 + rng.next() * 0.024
+          : floating || swirl
+            ? (rng.next() - 0.5) * 0.01
+            : -(0.012 + rng.next() * 0.022),
+        size: kind === 'conservatory' ? 1.5 + rng.next() * 2.5 : 1.4 + rng.next() * 2.4,
         phase: rng.next() * Math.PI * 2,
-        alpha: 0.25 + rng.next() * 0.5,
+        alpha: 0.28 + rng.next() * 0.5,
+        useAccent: rng.chance(0.55),
       });
     }
   }
@@ -703,7 +739,7 @@ export class BattleRenderer {
     const ctx = off.getContext('2d')!;
     const w = off.width;
     const h = off.height;
-    const rng = createRng(1337);
+    const rng = createRng(1337 ^ this.stageProfile.seed);
     const kind = this.backdropKind;
 
     const grad = ctx.createLinearGradient(0, 0, 0, h);
@@ -900,6 +936,8 @@ export class BattleRenderer {
       ctx.stroke();
     }
 
+    drawMonsterBackdropStatic(ctx, this.stageLayoutRect(), this.stageProfile, createRng(this.stageProfile.seed));
+
     return off;
   }
 
@@ -976,17 +1014,29 @@ export class BattleRenderer {
       }
     }
 
-    // Ambient particles
-    const moteColor = this.theme.particle ?? '#fde68a';
+    drawMonsterAtmosphereAnimated(ctx, this.stageLayoutRect(), this.stageProfile, this.clock, {
+      phase2: this.combat.phase2,
+      finishing: this.combat.finishing,
+      windingUp: this.combat.windingUp,
+      castFlash: this.monsterCast,
+    });
+
+    // Ambient particles tinted with biome & monster accent
+    const fallbackMote = this.theme.particle ?? '#fde68a';
     for (const m of this.ambient) {
       const twinkle = 0.6 + 0.4 * Math.sin(this.clock * 0.004 + m.phase);
-      ctx.save();
-      ctx.globalAlpha = m.alpha * twinkle;
-      ctx.fillStyle = moteColor;
-      ctx.beginPath();
-      ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const moteColor = m.useAccent ? this.stageProfile.accent : fallbackMote;
+      drawAmbientMote(
+        ctx,
+        m.x,
+        m.y,
+        m.size,
+        this.stageProfile.particleShape,
+        moteColor,
+        m.alpha * twinkle,
+        m.phase,
+        this.clock,
+      );
     }
   }
 
