@@ -164,9 +164,11 @@ export class FightController {
 
     const settings = app.profile.settings;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
+    const monsterTheme = bgmThemeForMonster(def);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness, {
       initialAdaptation: itemBuffs.initialAdaptation ?? -0.8,
       adaptationProfile: 'fightRamp',
+      progression: monsterTheme.progression,
     });
     const keyInfo = describeKeySignature(generator.key);
     const musicInfo = describeFightMusic(this.spec.difficulty);
@@ -357,7 +359,7 @@ export class FightController {
       key: generator.key,
       bpm: this.session.bpm,
       style: def.tier === 'boss' ? 'boss' : 'battle',
-      theme: bgmThemeForMonster(def),
+      theme: monsterTheme,
     });
 
     this.unsubscribers.push(

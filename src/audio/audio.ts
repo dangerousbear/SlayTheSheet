@@ -91,6 +91,7 @@ export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private bgmBus: GainNode | null = null;
+  private reverbSend: GainNode | null = null;
   private readonly voices = new Map<number, Voice>();
   private readonly sustained = new Set<number>();
   private sustainDown = false;
@@ -303,13 +304,14 @@ export class AudioEngine {
     const barIndex = Math.floor(step / 8) % 4;
     const chordDeg = PROGRESSIONS[style][barIndex];
 
-    // 1. Warm sustained pad chord at start of every bar
-    if (stepInBar === 0) {
-      const padLevel = intense ? 0.036 : 0.028;
-      const padDur = stepDur * 7.6;
-      for (const iv of [0, 2, 4]) {
-        const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 67);
-        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', 560, 0.16);
+    // 1. Warm sustained pad chord at start of every bar + gentle half-bar breath
+    if (stepInBar === 0 || stepInBar === 4) {
+      const padLevel = (intense ? 0.036 : 0.028) * (stepInBar === 4 ? 0.72 : 1);
+      const padDur = stepInBar === 0 ? stepDur * 7.6 : stepDur * 3.8;
+      const intervals = stepInBar === 0 ? [0, 2, 4, 7] : [2, 4, 8];
+      for (const iv of intervals) {
+        const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 71);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, 'triangle', 640, 0.14, 'pad');
       }
     }
 
@@ -320,11 +322,11 @@ export class AudioEngine {
       (style !== 'practice' && stepInBar === 6) ||
       (style === 'boss' && intense && stepInBar === 2);
     if (bassBeat) {
-      const degree = stepInBar === 4 ? chordDeg + 4 : chordDeg;
+      const degree = stepInBar === 4 ? chordDeg + 4 : stepInBar === 6 ? chordDeg + 2 : chordDeg;
       const bassMidi = fitRegister(degreeMidi(key, 2, degree), 36, 51);
       const bassDur = Math.max(0.14, stepDur * 1.45);
       const bassLevel = intense ? 0.13 : 0.1;
-      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, 'sine', 340, 0.015);
+      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, 'sine', 380, 0.015, 'bass');
     }
 
     // 3. Key-locked diatonic arpeggio pluck
@@ -335,14 +337,14 @@ export class AudioEngine {
       const arpDeg = chordDeg + pattern[arpSlot];
       const arpMidi = fitRegister(degreeMidi(key, 4, arpDeg), 55, 76);
       const arpLevel = style === 'practice' ? 0.042 : intense ? 0.062 : 0.048;
-      const cutoff = intense ? 1150 : 820;
-      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.2, arpLevel, 'triangle', cutoff, 0.01);
+      const cutoff = intense ? 1350 : 960;
+      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 1.2, arpLevel, 'triangle', cutoff, 0.01, 'arp');
     }
 
     // 4. Subtle high octave sparkle when intense (Flow / Fury / Boss Phase 2)
     if (intense && (stepInBar === 0 || stepInBar === 4)) {
       const hiMidi = fitRegister(degreeMidi(key, 5, stepInBar === 0 ? chordDeg + 4 : chordDeg + 7), 72, 86);
-      this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.8, 0.024, 'sine', 1600, 0.02);
+      this.bgmNote(midiToFrequency(hiMidi), when, stepDur * 1.8, 0.024, 'sine', 1800, 0.02, 'lead');
     }
   }
 
@@ -353,20 +355,20 @@ export class AudioEngine {
     const chordDeg = PROGRESSIONS.explore[barIndex];
 
     if (stepInBar === 0) {
-      const intervals = chordDeg === 0 || chordDeg === 3 ? [0, 2, 4, 8] : [0, 2, 4];
+      const intervals = chordDeg === 0 || chordDeg === 3 ? [0, 2, 4, 8] : [0, 2, 4, 6];
       const padDur = stepDur * 7.8;
       for (const iv of intervals) {
         const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv), 48, 69);
-        this.bgmNote(midiToFrequency(midi), when, padDur, 0.02, 'sine', 420, 0.24);
+        this.bgmNote(midiToFrequency(midi), when, padDur, 0.02, 'sine', 520, 0.22, 'pad');
       }
       const bassMidi = fitRegister(degreeMidi(key, 2, chordDeg), 36, 51);
-      this.bgmNote(midiToFrequency(bassMidi), when, stepDur * 4.2, 0.075, 'sine', 300, 0.025);
+      this.bgmNote(midiToFrequency(bassMidi), when, stepDur * 4.2, 0.075, 'sine', 340, 0.025, 'bass');
     }
 
     if (stepInBar % 2 === 0) {
       const slot = Math.floor(step / 2) % EXPLORE_ARP.length;
       const arpMidi = fitRegister(degreeMidi(key, 4, chordDeg + EXPLORE_ARP[slot]), 57, 79);
-      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 2.1, 0.028, 'triangle', 660, 0.018);
+      this.bgmNote(midiToFrequency(arpMidi), when, stepDur * 2.1, 0.028, 'triangle', 780, 0.018, 'arp');
     }
   }
 
@@ -390,15 +392,20 @@ export class AudioEngine {
     const harshPad = theme.padWave === 'sawtooth' || theme.padWave === 'square';
     const harshLead = theme.leadWave === 'sawtooth' || theme.leadWave === 'square';
 
-    // 1. Sustained minor/modal pad
-    if (stepInBar === 0) {
-      const intervals = intense || style === 'boss' ? [0, 2, 4, 7] : [0, 2, 4];
-      const padLevel = (intense ? 0.032 : 0.024) * (harshPad ? 0.68 : 1);
-      const padDur = stepDur * 7.5;
+    // 1. Sustained minor/modal ensemble pad + half-bar upper-voicing breath
+    if (stepInBar === 0 || stepInBar === 4) {
+      const intervals =
+        stepInBar === 0
+          ? intense || style === 'boss'
+            ? [0, 2, 4, 7]
+            : [0, 2, 4]
+          : [2, 4, 6];
+      const padLevel = (intense ? 0.032 : 0.024) * (harshPad ? 0.68 : 1) * (stepInBar === 4 ? 0.65 : 1);
+      const padDur = stepInBar === 0 ? stepDur * 7.5 : stepDur * 3.8;
       const padAtk = theme.padAttack ?? 0.16;
       for (const iv of intervals) {
         const midi = fitRegister(degreeMidi(key, 3, chordDeg + iv) + octShift, 42, 72);
-        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, theme.padWave, theme.padCutoff, padAtk);
+        this.bgmNote(midiToFrequency(midi), when, padDur, padLevel, theme.padWave, theme.padCutoff, padAtk, 'pad');
       }
     }
 
@@ -411,8 +418,8 @@ export class AudioEngine {
       const bassDur = Math.max(0.14, stepDur * 1.35);
       const harshBass = theme.bassWave === 'sawtooth' || theme.bassWave === 'square';
       const bassLevel = (intense ? 0.12 : 0.095) * (harshBass ? 0.65 : 1);
-      const bassCutoff = theme.bassWave === 'sine' ? 320 : 480;
-      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, theme.bassWave, bassCutoff, 0.014);
+      const bassCutoff = theme.bassWave === 'sine' ? 360 : 540;
+      this.bgmNote(midiToFrequency(bassMidi), when, bassDur, bassLevel, theme.bassWave, bassCutoff, 0.014, 'bass');
     }
 
     // 3. Monster ostinato / arpeggio figure
@@ -422,9 +429,9 @@ export class AudioEngine {
       const arpLevel = (intense ? 0.056 : 0.044) * (harshLead ? 0.62 : 1);
       const arpDur = Math.max(0.09, stepDur * (theme.arpDecay ?? 1.15));
       const cutoff = theme.leadCutoff * (intense ? 1.25 : 1);
-      this.bgmNote(midiToFrequency(arpMidi), when, arpDur, arpLevel, theme.leadWave, cutoff, 0.008);
+      this.bgmNote(midiToFrequency(arpMidi), when, arpDur, arpLevel, theme.leadWave, cutoff, 0.008, 'arp');
       if (theme.bellOvertone) {
-        this.bgmNote(midiToFrequency(arpMidi + 12), when, arpDur * 1.15, arpLevel * 0.35, 'sine', 2400, 0.005);
+        this.bgmNote(midiToFrequency(arpMidi + 12), when, arpDur * 1.15, arpLevel * 0.35, 'sine', 2400, 0.005, 'lead');
       }
     }
 
@@ -434,41 +441,46 @@ export class AudioEngine {
       if (melDeg !== null) {
         const melMidi = fitRegister(degreeMidi(key, 4, chordDeg + melDeg) + octShift, 58, 84);
         const melWave: OscillatorType = harshLead ? 'triangle' : 'sine';
-        const melLevel = intense ? 0.046 : 0.036;
+        const melLevel = intense ? 0.048 : 0.038;
         this.bgmNote(
           midiToFrequency(melMidi),
           when,
           Math.max(0.14, stepDur * 1.75),
           melLevel,
           melWave,
-          Math.max(760, theme.leadCutoff * 1.1),
+          Math.max(840, theme.leadCutoff * 1.15),
           0.015,
+          'lead',
         );
       }
     }
 
-    // 5. Texture percussion
+    // 5. Texture percussion + 4-bar phrase turnaround fill
     const perc = theme.percussion ?? 'none';
+    const isTurnaround = barIndex % 4 === 3 && stepInBar >= 6;
     if (perc === 'tick') {
-      if (stepInBar % 2 === 0 || (intense && stepInBar === 5)) {
+      if (stepInBar % 2 === 0 || (intense && stepInBar === 5) || isTurnaround) {
         this.bgmPerc(when, 'tick', intense ? 0.034 : 0.024);
       }
     } else if (perc === 'march') {
       if (stepInBar === 0 || stepInBar === 4) {
         this.bgmPerc(when, 'kick', intense ? 0.1 : 0.078);
       }
-      if (stepInBar === 2 || stepInBar === 6) {
-        this.bgmPerc(when, 'snare', intense ? 0.04 : 0.028);
+      if (stepInBar === 2 || stepInBar === 6 || isTurnaround) {
+        this.bgmPerc(when, 'snare', intense ? 0.042 : 0.03);
       }
-      if (intense && stepInBar % 2 === 1) {
-        this.bgmPerc(when, 'tick', 0.02);
+      if (stepInBar % 2 === 1) {
+        this.bgmPerc(when, 'tick', intense ? 0.024 : 0.016);
       }
     } else if (perc === 'heavy') {
       if (stepInBar === 0 || stepInBar === 3 || stepInBar === 4 || (intense && stepInBar === 6)) {
         this.bgmPerc(when, 'kick', intense ? 0.115 : 0.09);
       }
-      if (stepInBar === 4 || stepInBar === 6) {
-        this.bgmPerc(when, 'snare', intense ? 0.044 : 0.032);
+      if (stepInBar === 4 || stepInBar === 6 || isTurnaround) {
+        this.bgmPerc(when, 'snare', intense ? 0.046 : 0.034);
+      }
+      if (stepInBar % 2 === 1) {
+        this.bgmPerc(when, 'tick', intense ? 0.022 : 0.014);
       }
     }
 
@@ -550,23 +562,49 @@ export class AudioEngine {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(115, start);
-      osc.frequency.exponentialRampToValueAtTime(44, start + 0.09);
+      osc.frequency.setValueAtTime(125, start);
+      osc.frequency.exponentialRampToValueAtTime(42, start + 0.095);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(level, start + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0004, start + 0.13);
+      gain.gain.linearRampToValueAtTime(level, start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0004, start + 0.14);
       osc.connect(gain).connect(bus);
       osc.start(start);
-      osc.stop(start + 0.15);
+      osc.stop(start + 0.16);
+
+      // Subtle beater click transient for drum definition
+      const clickOsc = ctx.createOscillator();
+      const clickGain = ctx.createGain();
+      clickOsc.type = 'triangle';
+      clickOsc.frequency.setValueAtTime(310, start);
+      clickOsc.frequency.exponentialRampToValueAtTime(85, start + 0.024);
+      clickGain.gain.setValueAtTime(level * 0.35, start);
+      clickGain.gain.exponentialRampToValueAtTime(0.0004, start + 0.028);
+      clickOsc.connect(clickGain).connect(bus);
+      clickOsc.start(start);
+      clickOsc.stop(start + 0.032);
       return;
+    }
+
+    if (kind === 'snare') {
+      // Tuned drum-shell body layered under snare wires
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(190, start);
+      bodyOsc.frequency.exponentialRampToValueAtTime(112, start + 0.065);
+      bodyGain.gain.setValueAtTime(level * 0.55, start);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0004, start + 0.075);
+      bodyOsc.connect(bodyGain).connect(bus);
+      bodyOsc.start(start);
+      bodyOsc.stop(start + 0.085);
     }
 
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer();
     const filter = ctx.createBiquadFilter();
     filter.type = kind === 'tick' ? 'highpass' : 'bandpass';
-    filter.frequency.setValueAtTime(kind === 'tick' ? 2600 : 1400, start);
-    const dur = kind === 'tick' ? 0.03 : 0.085;
+    filter.frequency.setValueAtTime(kind === 'tick' ? 2800 : 1550, start);
+    const dur = kind === 'tick' ? 0.032 : 0.095;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.linearRampToValueAtTime(level, start + 0.004);
@@ -584,24 +622,62 @@ export class AudioEngine {
     type: OscillatorType,
     cutoff: number,
     attack: number,
+    role: 'pad' | 'bass' | 'arp' | 'lead' = 'arp',
   ): void {
     const ctx = this.ctx;
     const bus = this.bgmBus;
     if (!ctx || !bus) return;
-    const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, start);
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(cutoff, start);
     const atkEnd = start + Math.min(attack, duration * 0.4);
+    if (role === 'pad') {
+      filter.Q.setValueAtTime(1.05, start);
+      filter.frequency.setValueAtTime(Math.max(180, cutoff * 0.72), start);
+      filter.frequency.linearRampToValueAtTime(cutoff * 1.32, start + duration * 0.45);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(180, cutoff * 0.82), start + duration);
+    } else {
+      filter.Q.setValueAtTime(role === 'bass' ? 1.45 : 1.2, start);
+      filter.frequency.setValueAtTime(Math.min(8500, cutoff * 2.35), start);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(160, cutoff), start + Math.min(0.11, duration * 0.55));
+    }
+
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.linearRampToValueAtTime(level, atkEnd);
     gain.gain.exponentialRampToValueAtTime(0.0004, start + duration);
-    osc.connect(filter).connect(gain).connect(bus);
+    filter.connect(gain).connect(bus);
+
+    // Primary voice oscillator
+    const osc = ctx.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, start);
+    osc.connect(filter);
     osc.start(start);
     osc.stop(start + duration + 0.04);
+
+    // Layered ensemble voices (unison chorus / sub-bass / harmonic overtone)
+    const layers: [OscillatorType, number, number][] =
+      role === 'pad'
+        ? [
+            [type === 'sine' ? 'triangle' : type, 1.0032, 0.52],
+            ['sine', 2.0, 0.2],
+          ]
+        : role === 'bass'
+          ? [['sine', 1.0, 0.62]]
+          : [
+              ['triangle', 1.0022, 0.42],
+              ['sine', 2.0, 0.16],
+            ];
+    for (const [lType, ratio, lGain] of layers) {
+      const lOsc = ctx.createOscillator();
+      const lNode = ctx.createGain();
+      lOsc.type = lType;
+      lOsc.frequency.setValueAtTime(freq * ratio, start);
+      lNode.gain.setValueAtTime(lGain, start);
+      lOsc.connect(lNode).connect(filter);
+      lOsc.start(start);
+      lOsc.stop(start + duration + 0.04);
+    }
   }
 
   private context(): AudioContext | null {
@@ -616,6 +692,33 @@ export class AudioEngine {
     this.bgmBus = this.ctx.createGain();
     this.bgmBus.gain.value = this.bgmEnabled && this.bgmOptions && !this.bgmPaused ? this.bgmVolume : 0;
     this.bgmBus.connect(this.master);
+
+    // Build a warm multi-tap concert-hall reverb send bus when DelayNode is available
+    const maybeDelayCtx = this.ctx as AudioContext & { createDelay?: (maxDelayTime?: number) => DelayNode };
+    if (typeof maybeDelayCtx.createDelay === 'function') {
+      const send = this.ctx.createGain();
+      send.gain.value = 0.22;
+      this.reverbSend = send;
+      this.bgmBus.connect(send);
+      for (const [delaySec, fbGain, dampHz] of [
+        [0.037, 0.34, 2400],
+        [0.053, 0.3, 2100],
+        [0.079, 0.26, 1800],
+      ] as const) {
+        const dNode = maybeDelayCtx.createDelay(0.2);
+        dNode.delayTime.value = delaySec;
+        const fb = this.ctx.createGain();
+        fb.gain.value = fbGain;
+        const damp = this.ctx.createBiquadFilter();
+        damp.type = 'lowpass';
+        damp.frequency.value = dampHz;
+        send.connect(dNode);
+        dNode.connect(damp);
+        damp.connect(fb);
+        fb.connect(dNode);
+        damp.connect(this.master);
+      }
+    }
     return this.ctx;
   }
 
@@ -666,6 +769,7 @@ export class AudioEngine {
     filter.frequency.exponentialRampToValueAtTime(cutSustain, now + 0.28);
     filter.frequency.exponentialRampToValueAtTime(Math.max(220, cutSustain * 0.55), now + decay + 1.2);
     filter.connect(gain).connect(this.master);
+    if (this.reverbSend) gain.connect(this.reverbSend);
 
     const partials: [OscillatorType, number, number, number][] = [
       ['triangle', 1, 0.88, -1.8],

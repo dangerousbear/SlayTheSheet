@@ -662,4 +662,40 @@ describe('Monster melodic, accidental, and chord personalities', () => {
       }
     }
   });
+
+  it('locks strong-beat melody and bass notes onto the active bar BGM chord progression', () => {
+    const progression = [5, 3, 4, 5]; // i - VI - VII - i in C major / A minor
+    const cfg = settingsWith({
+      clefMode: 'grand',
+      keys: ['C'],
+      trebleRange: [d('C4'), d('E5')],
+      bassRange: [d('F2'), d('C4')],
+      rhythm: 1,
+      maxLeap: 5,
+      chordChance: 0,
+      accidentalChance: 0,
+      handsTogether: 1,
+    });
+    const unharmonized = new MusicGenerator(cfg, createRng(512)).generateBars(32);
+    const harmonized = new MusicGenerator(cfg, createRng(512), () => 0, { progression }).generateBars(32);
+
+    const chordToneRate = (events: NoteEvent[]) => {
+      const downbeats = events.filter((e) => !e.grace && Math.abs(e.beat - Math.floor(e.beat / 4) * 4) < 0.01);
+      let hits = 0;
+      let total = 0;
+      for (const ev of downbeats) {
+        const barIdx = Math.floor(ev.beat / 4);
+        const chordDeg = progression[barIdx % progression.length];
+        for (const n of ev.notes) {
+          const ct = (((n.pitch.step - chordDeg) % 7) + 7) % 7;
+          if (ct === 0 || ct === 2 || ct === 4) hits++;
+          total++;
+        }
+      }
+      return hits / Math.max(1, total);
+    };
+
+    expect(chordToneRate(harmonized)).toBeGreaterThan(chordToneRate(unharmonized) + 0.12);
+    expect(chordToneRate(harmonized)).toBeGreaterThan(0.65);
+  });
 });

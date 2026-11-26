@@ -41,6 +41,8 @@ export interface MusicGeneratorOptions {
   initialAdaptation?: number;
   /** 'fightRamp' escalates difficulty on every hit and drops back on mistakes/misses. */
   adaptationProfile?: AdaptationProfile;
+  /** Bar-by-bar diatonic chord root degrees (0 = I, 5 = vi, etc.) shared with the active BGM accompaniment. */
+  progression?: readonly number[];
 }
 
 export interface MusicSource {
@@ -108,9 +110,12 @@ export class MusicGenerator implements MusicSource {
   readonly key: KeySignature;
   readonly clefs: readonly Clef[];
   private beat = 0;
+  private currentEventBeat = 0;
+  private currentEventDuration = 1;
   private nextId = 1;
   private adaptation: number;
   private readonly adaptationProfile: AdaptationProfile;
+  private readonly progression: readonly number[] | null;
   private readonly last: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly lastMidi: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly prev: Record<Clef, number | null> = { treble: null, bass: null };
@@ -158,6 +163,7 @@ export class MusicGenerator implements MusicSource {
     this.clefs = settings.clefMode === 'grand' ? ['treble', 'bass'] : [settings.clefMode];
     this.adaptation = Math.max(-1, Math.min(1, options?.initialAdaptation ?? 0));
     this.adaptationProfile = options?.adaptationProfile ?? 'standard';
+    this.progression = options?.progression && options.progression.length > 0 ? options.progression : null;
   }
 
   get adaptationLevel(): number {
@@ -219,6 +225,8 @@ export class MusicGenerator implements MusicSource {
     let beat = this.beat;
     const graceChance = this.effectiveGraceChance();
     for (const duration of this.pickPattern()) {
+      this.currentEventBeat = beat;
+      this.currentEventDuration = duration;
       const notes = this.generateNotes();
       if (beat > this.beat && duration >= 1 && this.rng.chance(graceChance)) {
         const graceNote = this.makeGraceNote(notes);
@@ -864,6 +872,7 @@ export class MusicGenerator implements MusicSource {
       weight *= 1.2 - 0.6 * edge * edge;
       weight *= 1 + 2.5 * clamp01(this.weakness(midi));
       weight *= this.styleWeight(clef, index, lo, hi);
+      weight *= this.harmonicWeight(clef, index, relDeg);
       candidates.push(index);
       weights.push(weight);
     }
@@ -883,6 +892,59 @@ export class MusicGenerator implements MusicSource {
       return best;
     }
     return this.rng.weighted(candidates, weights);
+  }
+
+  /**
+   * Aligns generated melody and bass notes with the active bar's BGM chord progression
+   * and 4-bar phrase structure so strong beats land on consonant chord tones (root, 3rd, 5th),
+   * weak beats flow via passing tones, and 4-bar phrase endings resolve cleanly.
+   */
+  private harmonicWeight(clef: Clef, index: number, relDeg: number): number {
+    if (!this.progression) return 1;
+    const barIdx = Math.floor(this.currentEventBeat / BEATS_PER_BAR);
+    const beatInBar = this.currentEventBeat - barIdx * BEATS_PER_BAR;
+    const chordDeg = this.progression[barIdx % this.progression.length];
+    const chordTone = (((relDeg - chordDeg) % 7) + 7) % 7;
+    const isDownbeat = beatInBar < 0.01;
+    const isHalfBar = Math.abs(beatInBar - 2) < 0.01;
+    const isStrongBeat = isDownbeat || isHalfBar || this.currentEventDuration >= 1.5;
+    const isPhraseEnd = barIdx % 4 === 3 && beatInBar >= 2;
+    const last = this.last[clef];
+
+    let mult = 1;
+    if (clef === 'bass') {
+      if (isDownbeat || this.currentEventDuration >= 2) {
+        if (chordTone === 0) mult *= 4.2;
+        else if (chordTone === 4) mult *= 2.4;
+        else if (chordTone === 2) mult *= 1.55;
+        else mult *= 0.45;
+      } else if (isHalfBar) {
+        if (chordTone === 4) mult *= 2.8;
+        else if (chordTone === 0) mult *= 2.2;
+        else if (chordTone === 2) mult *= 1.5;
+      } else if (chordTone === 0 || chordTone === 2 || chordTone === 4) {
+        mult *= 1.45;
+      }
+    } else {
+      if (isStrongBeat) {
+        if (chordTone === 0) mult *= isDownbeat ? 2.85 : 2.15;
+        else if (chordTone === 2) mult *= isDownbeat ? 2.55 : 2.0;
+        else if (chordTone === 4) mult *= isDownbeat ? 2.45 : 1.95;
+        else if (chordTone === 6 || chordTone === 5) mult *= 1.2;
+        else if (chordTone === 3 && this.currentEventDuration >= 1.5) mult *= 0.52;
+      } else {
+        // Weak beats: reward smooth stepwise passing motion or chord arpeggiation
+        if (last !== null && Math.abs(index - last) === 1) mult *= 1.55;
+        if (chordTone === 0 || chordTone === 2 || chordTone === 4) mult *= 1.3;
+      }
+    }
+
+    if (isPhraseEnd) {
+      if (chordTone === 0 || relDeg === 0 || relDeg === 5) mult *= 2.1;
+      else if (chordTone === 4 || relDeg === 4) mult *= 1.55;
+    }
+
+    return mult;
   }
 
   private makeGraceNote(mainNotes: StaffNote[]): StaffNote | null {
@@ -998,6 +1060,22 @@ export class MusicGenerator implements MusicSource {
       }),
     );
     if (valid.length === 0) return [melody];
+    if (this.progression && valid.length > 1) {
+      const barIdx = Math.floor(this.currentEventBeat / BEATS_PER_BAR);
+      const chordDeg = this.progression[barIdx % this.progression.length];
+      const shapeWeights = valid.map((shape) => {
+        let w = 1;
+        for (const i of shape) {
+          const deg = this.relKeyDegree(melody + direction * i);
+          const ct = (((deg - chordDeg) % 7) + 7) % 7;
+          if (ct === 0 || ct === 2 || ct === 4) w *= 2.4;
+          else if (ct === 6 || ct === 5) w *= 1.15;
+          else w *= 0.6;
+        }
+        return w;
+      });
+      return [melody, ...this.rng.weighted(valid, shapeWeights).map((i) => melody + direction * i)];
+    }
     return [melody, ...this.rng.pick(valid).map((i) => melody + direction * i)];
   }
 

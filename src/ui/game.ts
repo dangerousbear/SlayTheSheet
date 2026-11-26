@@ -55,7 +55,9 @@ export class GameController {
     const settings = profile.settings;
     // Seeded (daily) music must be identical for everyone, so it ignores personal weak spots.
     const weakness = spec.seed === null ? (midi: number) => noteWeakness(profile.noteStats, midi) : () => 0;
-    const generator = new MusicGenerator(spec.difficulty, createRng(spec.seed ?? randomSeed()), weakness);
+    const generator = new MusicGenerator(spec.difficulty, createRng(spec.seed ?? randomSeed()), weakness, {
+      progression: [0, 4, 5, 3],
+    });
     const keyInfo = describeKeySignature(generator.key);
 
     root.innerHTML = `
