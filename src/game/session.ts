@@ -557,14 +557,14 @@ export class GameSession {
     this.finishingMode = true;
     const lead = Math.max(3.5, this.finishingLeadBeats);
     this.ensureLookahead(lead + BEATS_PER_BAR);
-    const finishingBeat = Math.ceil((this.beat + lead) * 2) / 2;
+    const finishingBeat = Math.ceil((this.beat + lead) / BEATS_PER_BAR) * BEATS_PER_BAR;
     const finishingEvent = makeEvent(900_000 + (++this.finishingSeq), finishingBeat);
 
     const keptBefore = this.events.slice(0, this.firstPending);
     for (let i = this.firstPending; i < this.events.length; i++) {
       const st = this.events[i];
       const endBeat = st.event.beat + Math.max(0.5, st.event.duration);
-      if (st.status !== 'pending' || endBeat <= finishingBeat - 0.5) {
+      if (st.status !== 'pending' || endBeat <= finishingBeat) {
         keptBefore.push(st);
       }
     }

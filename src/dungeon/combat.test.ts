@@ -472,11 +472,11 @@ describe('Combat', () => {
     };
 
     expect(avgMs(slime, w1)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(slime, w1)).toBeLessThanOrEqual(18500);
+    expect(avgMs(slime, w1)).toBeLessThanOrEqual(21500);
     expect(avgMs(slime, w3)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(slime, w3)).toBeLessThanOrEqual(18500);
+    expect(avgMs(slime, w3)).toBeLessThanOrEqual(21500);
     expect(avgMs(bat, w3)).toBeGreaterThanOrEqual(7000);
-    expect(avgMs(bat, w3)).toBeLessThanOrEqual(18500);
+    expect(avgMs(bat, w3)).toBeLessThanOrEqual(21500);
   });
 
   it('inflicts miss-penalty HP damage on missed notes and scales up below intended difficulty', () => {
@@ -643,6 +643,7 @@ describe('Combat', () => {
     // Advance past the first finishing note without playing it -> monster survives and schedules retry
     const firstFinish = session.events.find((e) => e.status === 'pending' && e.event.finishing)!;
     expect(firstFinish).toBeDefined();
+    expect(firstFinish.event.beat % 4).toBe(0);
     expect(firstFinish.event.beat).toBeGreaterThanOrEqual(session.beat + session.finishingLeadBeats);
     advanceBoth(session, combat, (firstFinish.event.beat - session.beat) * 1000 + 250);
     expect(firstFinish.status).toBe('missed');
@@ -655,6 +656,7 @@ describe('Combat', () => {
     expect(log.filter((e) => e.type === 'finishingSent')).toHaveLength(2);
     const secondFinish = session.events.find((e) => e.status === 'pending' && e.event.finishing)!;
     expect(secondFinish).toBeDefined();
+    expect(secondFinish.event.beat % 4).toBe(0);
     expect(secondFinish.event.id).not.toBe(firstFinish.event.id);
 
     // Advance to second finishing note and play all its notes -> monster dies!
