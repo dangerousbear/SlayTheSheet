@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { MONSTERS } from '../dungeon/monsters';
 import { GameSession } from '../game/session';
 import { type DifficultySettings, cloneSettings, presetById } from './difficulty';
 import { BEATS_PER_BAR, MusicGenerator, type MusicSource, type NoteEvent, type PerformanceOutcome } from './generator';
+import { CLASSICAL_THEMES, classicalThemeForMonster } from './repertoire';
 import { createRng } from './rng';
 import { d, diatonicIndex, keyAlter, keyByName, parsePitch, pitchToMidi, spellMidi } from './theory';
 
@@ -697,5 +699,52 @@ describe('Monster melodic, accidental, and chord personalities', () => {
 
     expect(chordToneRate(harmonized)).toBeGreaterThan(chordToneRate(unharmonized) + 0.12);
     expect(chordToneRate(harmonized)).toBeGreaterThan(0.65);
+  });
+
+  it('weaves public-domain classical repertoire motifs into statement bars while respecting range and leap bounds', () => {
+    expect(CLASSICAL_THEMES.length).toBeGreaterThanOrEqual(12);
+    for (const theme of CLASSICAL_THEMES) {
+      expect(theme.year).toBeLessThan(1900);
+      expect(theme.progression).toHaveLength(4);
+      expect(theme.motifDegrees).toHaveLength(16);
+    }
+
+    for (const monster of MONSTERS) {
+      const assigned = classicalThemeForMonster(monster);
+      expect(CLASSICAL_THEMES).toContain(assigned);
+    }
+
+    const mountainKing = CLASSICAL_THEMES.find((t) => t.id === 'mountain-king')!;
+    const cfg = settingsWith({
+      clefMode: 'treble',
+      keys: ['C'],
+      trebleRange: [d('C4'), d('E5')],
+      rhythm: 0,
+      maxLeap: 4,
+      chordChance: 0,
+      accidentalChance: 0,
+    });
+    const plain = new MusicGenerator(cfg, createRng(707)).generateBars(16);
+    const themed = new MusicGenerator(cfg, createRng(707), () => 0, {
+      progression: mountainKing.progression,
+      motif: mountainKing.motifDegrees,
+    }).generateBars(16);
+
+    const motifMatchRate = (events: NoteEvent[]) => {
+      let cursor = 0;
+      let matches = 0;
+      let total = 0;
+      for (const ev of events) {
+        const barIdx = Math.floor(ev.beat / 4);
+        if (barIdx % 4 >= 2) continue;
+        const targetDeg = (((5 + mountainKing.motifDegrees[cursor % mountainKing.motifDegrees.length]) % 7) + 7) % 7;
+        cursor++;
+        total++;
+        if (ev.notes[0].pitch.step === targetDeg) matches++;
+      }
+      return matches / Math.max(1, total);
+    };
+
+    expect(motifMatchRate(themed)).toBeGreaterThan(motifMatchRate(plain) + 0.2);
   });
 });

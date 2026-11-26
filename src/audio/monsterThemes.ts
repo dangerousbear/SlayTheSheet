@@ -1,5 +1,6 @@
 import type { MonsterArt, MonsterDef } from '../dungeon/monsters';
 import type { MelodicStyle, RhythmStyle } from '../music/difficulty';
+import { classicalThemeForMonster } from '../music/repertoire';
 import type { BgmPercussion, BgmTheme } from './audio';
 
 /**
@@ -534,12 +535,17 @@ export function bgmThemeForMonster(def: MonsterDef): BgmTheme {
     arpBase[tweakSlot] = (arpBase[tweakSlot]! + 1) % 8;
   }
 
+  const classical = classicalThemeForMonster(def);
   const melody = buildSignatureMelody(melodicStyle, def.tier, next);
+  // Anchor downbeats of the 16-step phrase onto the monster's classical repertoire motif
+  for (let i = 0; i < 16; i += 4) {
+    melody[i] = classical.motifDegrees[i % classical.motifDegrees.length];
+  }
   const cutoffJitter = Math.round((next() - 0.5) * 140);
 
   return {
     id: def.id,
-    label: def.name,
+    label: `${def.name} · ${classical.title} (${classical.composer})`,
     progression,
     arp: arpBase,
     bass: bassBase,

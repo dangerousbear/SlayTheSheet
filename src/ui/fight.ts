@@ -1,4 +1,5 @@
 import { bgmThemeForMonster } from '../audio/monsterThemes';
+import { classicalThemeForMonster } from '../music/repertoire';
 import { heroClassById } from '../dungeon/classes';
 import { BattleReadyGate, Combat, type CombatEvent, missPenaltyDamage } from '../dungeon/combat';
 import { aggregateNextFightBuffs, itemById } from '../dungeon/items';
@@ -165,10 +166,12 @@ export class FightController {
     const settings = app.profile.settings;
     const weakness = (midi: number) => noteWeakness(app.profile.noteStats, midi);
     const monsterTheme = bgmThemeForMonster(def);
+    const classicalTheme = classicalThemeForMonster(def);
     const generator = new MusicGenerator(this.spec.difficulty, createRng(randomSeed()), weakness, {
       initialAdaptation: itemBuffs.initialAdaptation ?? -0.8,
       adaptationProfile: 'fightRamp',
       progression: monsterTheme.progression,
+      motif: classicalTheme.motifDegrees,
     });
     const keyInfo = describeKeySignature(generator.key);
     const musicInfo = describeFightMusic(this.spec.difficulty);
@@ -201,7 +204,7 @@ export class FightController {
           <div class="hud-left">
             <div class="fight-room">${world.icon} W${world.index} · Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
-            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)}${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title.replace(/^Key of /, ''))} · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
+            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)} · 🎻 ${esc(classicalTheme.title)} (${esc(classicalTheme.composer)})${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title.replace(/^Key of /, ''))} · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
             <div class="combo"><span class="mult">×1</span><span class="combo-count">0</span></div>
           </div>
           <div class="hud-right">
@@ -217,7 +220,7 @@ export class FightController {
           <div class="countdown-key-card">
             <div class="countdown-monster-kicker">${def.tier === 'boss' ? `👑 BOSS · ${esc(def.name)}` : `⚔️ ${esc(def.name)}`}</div>
             ${def.taunt ? `<div class="countdown-monster-taunt">“${esc(def.taunt)}”</div>` : ''}
-            <div class="countdown-key-kicker">🎼 Key Signature &amp; Tempo · Lv ${musicInfo.rating}</div>
+            <div class="countdown-key-kicker">🎼 Key Signature &amp; Tempo · Lv ${musicInfo.rating} · 🎻 ${esc(classicalTheme.title)} (${esc(classicalTheme.composer)})</div>
             <div class="countdown-key-title">${esc(keyInfo.title)}</div>
             <div class="countdown-key-notes">
               ${

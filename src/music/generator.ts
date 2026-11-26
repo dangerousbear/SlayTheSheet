@@ -43,6 +43,8 @@ export interface MusicGeneratorOptions {
   adaptationProfile?: AdaptationProfile;
   /** Bar-by-bar diatonic chord root degrees (0 = I, 5 = vi, etc.) shared with the active BGM accompaniment. */
   progression?: readonly number[];
+  /** Optional public-domain classical motif in scale degrees relative to the minor tonic (degree 5). */
+  motif?: readonly number[];
 }
 
 export interface MusicSource {
@@ -116,6 +118,8 @@ export class MusicGenerator implements MusicSource {
   private adaptation: number;
   private readonly adaptationProfile: AdaptationProfile;
   private readonly progression: readonly number[] | null;
+  private readonly motif: readonly number[] | null;
+  private motifCursor = 0;
   private readonly last: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly lastMidi: Record<Clef, number | null> = { treble: null, bass: null };
   private readonly prev: Record<Clef, number | null> = { treble: null, bass: null };
@@ -164,6 +168,7 @@ export class MusicGenerator implements MusicSource {
     this.adaptation = Math.max(-1, Math.min(1, options?.initialAdaptation ?? 0));
     this.adaptationProfile = options?.adaptationProfile ?? 'standard';
     this.progression = options?.progression && options.progression.length > 0 ? options.progression : null;
+    this.motif = options?.motif && options.motif.length > 0 ? options.motif : null;
   }
 
   get adaptationLevel(): number {
@@ -740,6 +745,12 @@ export class MusicGenerator implements MusicSource {
 
     this.prev[clef] = last;
     this.last[clef] = melody;
+    if (this.motif && (clef === 'treble' || this.clefs.length === 1)) {
+      const barIdx = Math.floor(this.currentEventBeat / BEATS_PER_BAR);
+      if (barIdx % 4 < 2) {
+        this.motifCursor = (this.motifCursor + 1) % this.motif.length;
+      }
+    }
   }
 
   private shouldPlayChord(): boolean {
@@ -900,9 +911,27 @@ export class MusicGenerator implements MusicSource {
    * weak beats flow via passing tones, and 4-bar phrase endings resolve cleanly.
    */
   private harmonicWeight(clef: Clef, index: number, relDeg: number): number {
-    if (!this.progression) return 1;
+    if (!this.progression && !this.motif) return 1;
     const barIdx = Math.floor(this.currentEventBeat / BEATS_PER_BAR);
     const beatInBar = this.currentEventBeat - barIdx * BEATS_PER_BAR;
+    let mult = 1;
+
+    // 1. Classical repertoire motif guidance during Statement Bars (bars 1–2 of each 4-bar phrase)
+    if (this.motif && (clef === 'treble' || this.clefs.length === 1) && barIdx % 4 < 2) {
+      const motifStep = this.motif[this.motifCursor % this.motif.length];
+      const targetRelDeg = (((5 + motifStep) % 7) + 7) % 7;
+      if (relDeg === targetRelDeg) {
+        mult *= 6.2;
+      } else {
+        const degDist = Math.min(
+          ((relDeg - targetRelDeg) % 7 + 7) % 7,
+          ((targetRelDeg - relDeg) % 7 + 7) % 7,
+        );
+        if (degDist === 1) mult *= 1.65;
+      }
+    }
+
+    if (!this.progression) return mult;
     const chordDeg = this.progression[barIdx % this.progression.length];
     const chordTone = (((relDeg - chordDeg) % 7) + 7) % 7;
     const isDownbeat = beatInBar < 0.01;
@@ -911,7 +940,6 @@ export class MusicGenerator implements MusicSource {
     const isPhraseEnd = barIdx % 4 === 3 && beatInBar >= 2;
     const last = this.last[clef];
 
-    let mult = 1;
     if (clef === 'bass') {
       if (isDownbeat || this.currentEventDuration >= 2) {
         if (chordTone === 0) mult *= 4.2;
