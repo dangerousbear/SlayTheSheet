@@ -186,6 +186,10 @@ describe('Combat', () => {
 
     const finishEv = session.events.find((e) => e.status === 'pending' && e.event.finishing);
     expect(finishEv).toBeDefined();
+    // Existing notes before the finisher remain on the staff
+    while (session.target && !session.target.event.finishing) {
+      for (const n of session.target.event.notes) session.noteOn(n.midi);
+    }
     session.beat = finishEv!.event.beat;
     for (const n of finishEv!.event.notes) session.noteOn(n.midi);
 

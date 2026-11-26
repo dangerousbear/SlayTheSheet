@@ -814,7 +814,7 @@ export class GameRenderer {
         // Crisp dark-backed gold badge above the finishing chord
         const badgeFont = Math.max(9, Math.round(s * 1.05));
         ctx.font = `800 ${badgeFont}px system-ui, sans-serif`;
-        const badgeText = '⚡ FINISH';
+        const badgeText = '⚡ FINISHER';
         const badgeW = ctx.measureText(badgeText).width + 1.2 * s;
         const badgeH = badgeFont + 0.55 * s;
         const badgeY = boxY - badgeH - 0.25 * s;

@@ -538,7 +538,6 @@ export class GameSession {
 
   /** Generates upcoming bars up to at least `minAheadBeats` past the current beat cursor. */
   ensureLookahead(minAheadBeats = LOOKAHEAD_BEATS): void {
-    if (this.finishingMode) return;
     const ahead = Math.max(LOOKAHEAD_BEATS, minAheadBeats);
     const limit = this.config.bars;
     while ((limit === null || this.generatedBars < limit) && this.generatedBars * BEATS_PER_BAR < this.beat + ahead) {
@@ -550,33 +549,41 @@ export class GameSession {
 
   /**
    * Spawns a highlighted finishing-blow NoteEvent at the monster's side of the staff
-   * (`finishingLeadBeats` ahead of `this.beat`), clearing pending normal notes so the
-   * player has a clear view and time to read the chord/octave as it travels across.
+   * (`finishingLeadBeats` ahead of `this.beat`), keeping all existing notes before
+   * the finisher on the staff and continuing normal generation after it.
    */
   injectFinishingNote(makeEvent: (id: number, beat: number) => NoteEvent): NoteEvent | null {
     if (this.finished) return null;
     this.finishingMode = true;
-    const cutoffBeat = this.beat + 0.6;
+    const lead = Math.max(3.5, this.finishingLeadBeats);
+    this.ensureLookahead(lead + BEATS_PER_BAR);
+    const finishingBeat = Math.ceil((this.beat + lead) * 2) / 2;
+    const finishingEvent = makeEvent(900_000 + (++this.finishingSeq), finishingBeat);
+
     const keptBefore = this.events.slice(0, this.firstPending);
     for (let i = this.firstPending; i < this.events.length; i++) {
       const st = this.events[i];
-      if (st.status !== 'pending' || st.event.beat < cutoffBeat) {
+      const endBeat = st.event.beat + Math.max(0.5, st.event.duration);
+      if (st.status !== 'pending' || endBeat <= finishingBeat - 0.5) {
         keptBefore.push(st);
       }
     }
     while (keptBefore.length > this.firstPending && keptBefore[keptBefore.length - 1].event.grace) {
       keptBefore.pop();
     }
-    const lastKept = keptBefore[keptBefore.length - 1];
-    const lead = Math.max(3.5, this.finishingLeadBeats);
-    const minAfterKept = lastKept ? lastKept.event.beat + Math.max(1, lastKept.event.duration) : this.beat + lead;
-    const rawBeat = Math.max(this.beat + lead, minAfterKept);
-    const finishingBeat = Math.ceil(rawBeat * 2) / 2;
-    const finishingEvent = makeEvent(900_000 + (++this.finishingSeq), finishingBeat);
+
+    const clearUntilBeat = finishingBeat + Math.max(1, finishingEvent.duration) + 0.5;
+    const keptAfter = this.events
+      .slice(this.firstPending)
+      .filter((st) => st.status === 'pending' && st.event.beat >= clearUntilBeat);
+    while (keptAfter.length > 0 && keptAfter[0].event.grace) {
+      keptAfter.shift();
+    }
 
     this.events.length = 0;
-    this.events.push(...keptBefore, createEventState(finishingEvent));
+    this.events.push(...keptBefore, createEventState(finishingEvent), ...keptAfter);
     this.advancePending();
+    this.ensureLookahead();
     return finishingEvent;
   }
 
