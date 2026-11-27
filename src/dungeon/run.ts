@@ -23,6 +23,7 @@ import {
   biomesForAct,
   defaultBiomeForFloor,
   monsterById,
+  monsterThemeBadge,
 } from './monsters';
 import { BOSS_RELICS, type RelicId, STANDARD_RELICS, relicById } from './relics';
 import { type ResonanceInfo, ZERO_RESONANCE } from './resonance';
@@ -602,6 +603,9 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   const m = monster.music;
   if (!m) return s;
 
+  const themeTag = m.themeFocus ?? monsterThemeBadge(monster).tag;
+  s.themeFocus = themeTag;
+
   const world = runWorld(run);
   const worldMaxFifths = world.base.keys.length
     ? Math.max(0, ...world.base.keys.map((k) => Math.abs(keyByName(k).fifths)))
@@ -621,17 +625,23 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
   const maxBpm = world.index === 1 ? Math.min(64, s.bpm + 12) : Math.min(144, s.bpm + 16);
   s.bpm = clamp(scaledBpm, minBpm, maxBpm);
 
-  // 3. Harmonic chords bounded by World tier (slow brutish & chord-signature monsters unlock light 2-note chords in W2–W3)
+  // 3. Harmonic chords bounded by World tier (chord-themed monsters unlock crisp 2-note chords in W2–W3)
   if (world.index === 1) {
     s.maxChordSize = 1;
     s.chordChance = 0;
   } else if (world.index <= 3) {
     const slowBrute = (m.bpmMult ?? 1) < 1 && (m.chordChance ?? 0) > 0 && m.chordCap !== 1;
-    const signatureChords = m.chordVoicing === 'inversions' || m.chordVoicing === 'clusters';
-    if ((slowBrute || signatureChords) && (m.chordChance ?? 0) > 0) {
+    const signatureChords =
+      themeTag === 'blockyChords' ||
+      themeTag === 'octaves' ||
+      themeTag === 'toneClusters' ||
+      themeTag === 'inversions' ||
+      m.chordVoicing === 'inversions' ||
+      m.chordVoicing === 'clusters';
+    if ((slowBrute || signatureChords) && (m.chordChance ?? 0) > 0 && m.chordCap !== 1) {
       s.maxChordSize = 2;
-      const cap = signatureChords ? 0.28 : 0.24;
-      s.chordChance = Math.min(cap, Number((m.chordChance! * 0.7).toFixed(3)));
+      const cap = signatureChords ? 0.58 : 0.34;
+      s.chordChance = Math.min(cap, Number((m.chordChance! * 0.85).toFixed(3)));
     }
   } else {
     const worldMaxChord = world.index >= 7 ? 3 : 2;
@@ -640,7 +650,7 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
     }
     if (m.chordChance !== undefined) {
       if (s.maxChordSize < 2) s.maxChordSize = 2;
-      s.chordChance = Math.min(0.6, Number(Math.max(s.chordChance, m.chordChance).toFixed(3)));
+      s.chordChance = Math.min(0.82, Number(Math.max(s.chordChance, m.chordChance).toFixed(3)));
     }
     if (m.chordCap !== undefined) {
       s.maxChordSize = Math.min(s.maxChordSize, m.chordCap) as 1 | 2 | 3;
@@ -648,17 +658,18 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
     }
   }
 
-  // 4. Ornamental grace notes (off in W1, light in W2–W3, full in W4+)
+  // 4. Ornamental grace notes (off in W1, prominent for grace-themed foes in W2–W3, full in W4+)
   if (world.index >= 2 && m.graceChance !== undefined) {
-    const scale = world.index <= 3 ? 0.55 : 1;
+    const scale = themeTag === 'graceNotes' ? (world.index <= 3 ? 0.92 : 1) : world.index <= 3 ? 0.55 : 1;
+    const cap = world.index <= 3 ? 0.62 : 0.78;
     const g = m.graceChance * scale;
-    s.graceChance = Math.min(0.5, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
+    s.graceChance = Math.min(cap, Number(Math.max(s.graceChance ?? 0, g).toFixed(3)));
   }
 
-  // 5. Accidentals bounded tightly in C-major worlds (W1–W2)
+  // 5. Accidentals bounded tightly in C-major worlds (W1 <= 0.12, W2 boosts tritone clarity slightly)
   if (m.accidentalBonus) {
-    const factor = world.index <= 2 ? 0.45 : 1;
-    const cap = world.index <= 2 ? 0.12 : 0.38;
+    const factor = world.index === 1 ? 0.45 : world.index === 2 ? (themeTag === 'tritones' ? 0.85 : 0.55) : 1;
+    const cap = world.index === 1 ? 0.12 : world.index === 2 ? (themeTag === 'tritones' ? 0.22 : 0.14) : 0.44;
     s.accidentalChance = Math.min(cap, Number((s.accidentalChance + m.accidentalBonus * factor).toFixed(3)));
   }
 
@@ -668,8 +679,12 @@ export function monsterFightDifficulty(run: RunState, node: MapNode, monster: Mo
 
   // 7. Melodic leaps & two-hand coordination within the World's budget
   if (m.leapDelta) {
-    const maxLeapCap = world.index <= 2 ? Math.min(6, world.base.maxLeap + 2) : 9;
+    const maxLeapCap = world.index <= 2 ? Math.min(themeTag === 'octaves' ? 7 : 6, world.base.maxLeap + 3) : 9;
     s.maxLeap = clamp(s.maxLeap + m.leapDelta, 2, maxLeapCap);
+  }
+  if (world.index >= 2) {
+    if (themeTag === 'octaves') s.maxLeap = Math.max(s.maxLeap, 7);
+    else if (themeTag === 'tritones') s.maxLeap = Math.max(s.maxLeap, 4);
   }
   if (m.handsTogetherBonus && s.clefMode === 'grand' && world.base.handsTogether > 0) {
     s.handsTogether = Math.min(0.85, Number((s.handsTogether + m.handsTogetherBonus).toFixed(3)));

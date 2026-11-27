@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { MONSTERS } from '../dungeon/monsters';
+import { createDungeonProfile } from '../dungeon/meta';
+import { MONSTERS, monsterById, monsterThemeBadge } from '../dungeon/monsters';
+import { createRun, monsterFightDifficulty } from '../dungeon/run';
+import { cloneWorldBase, worldById } from '../dungeon/worlds';
 import { GameSession } from '../game/session';
 import { type DifficultySettings, cloneSettings, presetById } from './difficulty';
 import { BEATS_PER_BAR, MusicGenerator, type MusicSource, type NoteEvent, type PerformanceOutcome } from './generator';
@@ -746,5 +749,84 @@ describe('Monster melodic, accidental, and chord personalities', () => {
     };
 
     expect(motifMatchRate(themed)).toBeGreaterThan(motifMatchRate(plain) + 0.2);
+  });
+
+  it('makes monster signature themes unmistakably present in generated notes (blocky chords, repeated notes, tritones, octaves, grace notes)', () => {
+    for (const m of MONSTERS) {
+      const badge = monsterThemeBadge(m);
+      expect(badge.icon.length).toBeGreaterThan(0);
+      expect(badge.label.length).toBeGreaterThan(0);
+    }
+
+    const meta = createDungeonProfile();
+    const dummyNode = { id: 'f0-r0-c0', row: 0, col: 0, x: 0.5, type: 'fight' as const, next: [], cleared: false };
+    const fightGen = (worldId: 'w2' | 'w3' | 'w4' | 'w7', monsterId: string, seed: number) => {
+      const run = createRun(seed, worldId, cloneWorldBase(worldById(worldId)), meta);
+      const diff = monsterFightDifficulty(run, dummyNode, monsterById(monsterId));
+      return new MusicGenerator(diff, createRng(seed), () => 0, {
+        initialAdaptation: -0.8,
+        adaptationProfile: 'fightRamp',
+      });
+    };
+
+    // 1. Blocky Chords (Monolith Golem in W4): >= 45% of regular events are chords from bar 1
+    const golemEvents = fightGen('w4', 'monolith-golem', 101).generateBars(24).filter((e) => !e.grace);
+    const chordRate = golemEvents.filter((e) => e.notes.length > 1).length / golemEvents.length;
+    expect(chordRate).toBeGreaterThanOrEqual(0.45);
+
+    // 2. Repeated Notes (Skeletal Drummer in W3): >= 35% of consecutive intervals are exact repeats
+    const drummerEvents = fightGen('w3', 'skeletal-drummer', 102).generateBars(24).filter((e) => !e.grace);
+    let repeats = 0;
+    let totalTransitions = 0;
+    for (let i = 1; i < drummerEvents.length; i++) {
+      if (drummerEvents[i].notes[0].clef !== drummerEvents[i - 1].notes[0].clef) continue;
+      totalTransitions++;
+      if (drummerEvents[i].notes[0].midi === drummerEvents[i - 1].notes[0].midi) repeats++;
+    }
+    expect(repeats / Math.max(1, totalTransitions)).toBeGreaterThanOrEqual(0.35);
+
+    // 3. Tritones (Tritone Banshee in W3 & Off-Key Slime in W2): >= 30% of same-hand melodic transitions are 6 semitones
+    for (const [wid, mid] of [
+      ['w3', 'tritone-banshee'],
+      ['w2', 'offkey-slime'],
+    ] as const) {
+      const triEvs = fightGen(wid, mid, 103).generateBars(28).filter((e) => !e.grace);
+      let tritones = 0;
+      let triTrans = 0;
+      for (let i = 1; i < triEvs.length; i++) {
+        if (triEvs[i].notes[0].clef !== triEvs[i - 1].notes[0].clef) continue;
+        triTrans++;
+        if (Math.abs(triEvs[i].notes[0].midi - triEvs[i - 1].notes[0].midi) % 12 === 6) tritones++;
+      }
+      expect(tritones / Math.max(1, triTrans)).toBeGreaterThanOrEqual(0.3);
+    }
+
+    // 4. Octaves (Chime Warden & Nebula Wisp in W3): >= 35% harmonic octaves or melodic octave leaps
+    for (const mid of ['bell-warden', 'star-wisp']) {
+      const octEvs = fightGen('w3', mid, 104).generateBars(24).filter((e) => !e.grace);
+      let octEvents = 0;
+      for (let i = 0; i < octEvs.length; i++) {
+        const cur = octEvs[i].notes;
+        const hasHarmonicOct =
+          cur.length >= 2 && cur.some((a) => cur.some((b) => Math.abs(a.midi - b.midi) === 12));
+        const hasMelodicOct =
+          i > 0 &&
+          octEvs[i - 1].notes[0].clef === cur[0].clef &&
+          Math.abs(cur[0].midi - octEvs[i - 1].notes[0].midi) === 12;
+        if (hasHarmonicOct || hasMelodicOct) octEvents++;
+      }
+      expect(octEvents / octEvs.length).toBeGreaterThanOrEqual(0.35);
+    }
+
+    // 5. Grace Notes (Mycelial Jester & Banshee Diva in W3): >= 35% of regular notes ornamented, never on beat 0
+    for (const mid of ['mycelial-jester', 'banshee-diva']) {
+      const allGraceEvs = fightGen('w3', mid, 105).generateBars(24);
+      const graces = allGraceEvs.filter((e) => e.grace);
+      const regular = allGraceEvs.filter((e) => !e.grace);
+      expect(graces.length / regular.length).toBeGreaterThanOrEqual(0.35);
+      for (const g of graces) {
+        expect(g.beat - Math.floor(g.beat / BEATS_PER_BAR) * BEATS_PER_BAR).toBeGreaterThan(0);
+      }
+    }
   });
 });

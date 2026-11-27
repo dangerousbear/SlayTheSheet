@@ -4,7 +4,7 @@ import { heroClassById } from '../dungeon/classes';
 import { BattleReadyGate, Combat, type CombatEvent, missPenaltyDamage } from '../dungeon/combat';
 import { aggregateNextFightBuffs, itemById } from '../dungeon/items';
 import { syncMetaUnlocks } from '../dungeon/meta';
-import { instantiate, monsterById } from '../dungeon/monsters';
+import { instantiate, monsterById, monsterThemeBadge } from '../dungeon/monsters';
 import { relicById } from '../dungeon/relics';
 import { computeResonance } from '../dungeon/resonance';
 import {
@@ -175,6 +175,7 @@ export class FightController {
     });
     const keyInfo = describeKeySignature(generator.key);
     const musicInfo = describeFightMusic(this.spec.difficulty);
+    const themeBadge = monsterThemeBadge(def);
     this.session = new GameSession(
       {
         ...sessionConfigFor(this.spec, settings),
@@ -204,7 +205,7 @@ export class FightController {
           <div class="hud-left">
             <div class="fight-room">${world.icon} W${world.index} · Act ${run.floor + 1} · ${biome.icon} ${esc(biome.name)}</div>
             <span class="biome-aura-chip" title="${esc(biome.aura.summary)}">${biome.aura.icon} ${esc(biome.aura.name)}</span>
-            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)} · 🎻 ${esc(classicalTheme.title)} (${esc(classicalTheme.composer)})${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title.replace(/^Key of /, ''))} · ♩ <span data-fight-bpm>${this.session.bpm}</span> · Lv ${musicInfo.rating}</span>
+            <span class="biome-aura-chip fight-music-chip" title="${esc(keyInfo.summary)} · 🎻 ${esc(classicalTheme.title)} (${esc(classicalTheme.composer)})${def.music ? ` · ${esc(def.music.styleLabel)}` : ''} · ${esc(musicInfo.summary)}">🎼 ${esc(keyInfo.title.replace(/^Key of /, ''))} · ${themeBadge.icon} ${esc(themeBadge.label)} · ♩ <span data-fight-bpm>${this.session.bpm}</span></span>
             <div class="combo"><span class="mult">×1</span><span class="combo-count">0</span></div>
           </div>
           <div class="hud-right">
@@ -231,7 +232,7 @@ export class FightController {
             </div>
             <div class="countdown-style-row">
               <span class="countdown-bpm-pill">♩ ${this.session.bpm} BPM${this.spec.tempoRamp ? ' · 🔥 Accelerating' : ''}</span>
-              ${def.music ? `<span class="countdown-style-pill">${esc(def.music.styleLabel)}</span>` : ''}
+              <span class="countdown-style-pill">${themeBadge.icon} ${esc(themeBadge.label)}${def.music ? ` · ${esc(def.music.styleLabel.replace(/^[^·]+·\s*/, ''))}` : ''}</span>
             </div>
             ${
               activeItems.length > 0

@@ -424,6 +424,11 @@ const ARP_PATTERNS: Record<MelodicStyle, readonly (readonly (number | null)[])[]
     [0, null, 3, 6, 3, null, 6, 3],
     [3, 0, 6, 3, 0, 3, 6, 4],
   ],
+  octaves: [
+    [0, 7, 0, 7, 4, 11, 4, 7],
+    [0, 7, 2, 9, 4, 11, 7, 0],
+    [0, null, 7, 0, 4, null, 11, 4],
+  ],
   atonal: [
     [0, 6, 1, 5, 2, 7, 3, 4],
     [0, 3, 6, 1, 4, 7, 2, 5],
@@ -478,6 +483,7 @@ function buildSignatureMelody(
     scaleRun: [0, 1, 2, 3, 4, 5, 6, 7],
     echo: [0, 2, 4, 5, 7],
     tritone: [0, 3, 6, 4, 7],
+    octaves: [0, 7, 4, 11],
     atonal: [-2, 1, 3, 5, 6, 8],
   };
   const bag = pools[style];

@@ -14,10 +14,27 @@ export type MelodicStyle =
   | 'scaleRun'
   | 'echo'
   | 'tritone'
+  | 'octaves'
   | 'atonal';
 export type AccidentalBias = 'either' | 'flat' | 'sharp';
-export type ChordVoicing = 'balanced' | 'fifths' | 'triads' | 'inversions' | 'clusters';
+export type ChordVoicing = 'balanced' | 'fifths' | 'triads' | 'inversions' | 'clusters' | 'octaves';
 export type ScaleFilter = 'diatonic' | 'pentatonic' | 'blues' | 'harmonicMinor';
+export type MonsterThemeTag =
+  | 'blockyChords'
+  | 'repeatedNotes'
+  | 'tritones'
+  | 'octaves'
+  | 'graceNotes'
+  | 'trills'
+  | 'scaleRuns'
+  | 'arpeggios'
+  | 'toneClusters'
+  | 'inversions'
+  | 'echoes'
+  | 'pendulum'
+  | 'laments'
+  | 'bassStomps'
+  | 'atonal';
 
 /**
  * Rhythm complexity:
@@ -61,6 +78,8 @@ export interface DifficultySettings {
   chordVoicing?: ChordVoicing;
   /** Optional scale/mode restriction for specialized encounters. */
   scaleFilter?: ScaleFilter;
+  /** Explicit signature theme focus so adaptive difficulty preserves monster identity. */
+  themeFocus?: MonsterThemeTag;
 }
 
 export interface DifficultyPreset {

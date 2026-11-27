@@ -153,6 +153,10 @@ export class MusicGenerator implements MusicSource {
     treble: null,
     bass: null,
   };
+  private readonly octaveState: Record<Clef, { base: number; high: number; onHigh: boolean; remaining: number } | null> = {
+    treble: null,
+    bass: null,
+  };
   private twelveToneRow: number[] = [];
   private inversionPhase = 0;
   private lastHands: Clef[] = [];
@@ -196,11 +200,26 @@ export class MusicGenerator implements MusicSource {
       this.adaptation < 0
         ? -Math.round(-this.adaptation * 2)
         : Math.round(this.adaptation * (this.adaptationProfile === 'fightRamp' ? 2 : 1));
-    return Math.max(1, Math.min(9, this.settings.maxLeap + delta));
+    let leap = Math.max(1, Math.min(9, this.settings.maxLeap + delta));
+    if (this.settings.themeFocus === 'octaves' && this.settings.maxLeap >= 7) {
+      leap = Math.max(7, leap);
+    } else if (this.settings.themeFocus === 'tritones' && this.settings.maxLeap >= 4) {
+      leap = Math.max(4, leap);
+    }
+    return leap;
   }
 
   private effectiveChordChance(): number {
     const ramp = this.adaptationProfile === 'fightRamp';
+    const focus = this.settings.themeFocus;
+    if (
+      focus === 'blockyChords' ||
+      focus === 'octaves' ||
+      focus === 'toneClusters' ||
+      focus === 'inversions'
+    ) {
+      return this.scaledChance(this.settings.chordChance, 0.78, 0.25, ramp ? 0.45 : 0.25, 0.9);
+    }
     return this.scaledChance(this.settings.chordChance, 0.25, 0.7, ramp ? 0.55 : 0.3, ramp ? 0.85 : 0.75);
   }
 
@@ -211,11 +230,18 @@ export class MusicGenerator implements MusicSource {
 
   private effectiveAccidentalChance(): number {
     const ramp = this.adaptationProfile === 'fightRamp';
+    const focus = this.settings.themeFocus;
+    if (focus === 'tritones' || focus === 'atonal') {
+      return this.scaledChance(this.settings.accidentalChance, 0.75, 0.28, ramp ? 0.5 : 0.25, 0.75);
+    }
     return this.scaledChance(this.settings.accidentalChance, 0.2, 0.65, ramp ? 0.5 : 0.25, ramp ? 0.55 : 0.45);
   }
 
   private effectiveGraceChance(): number {
     const ramp = this.adaptationProfile === 'fightRamp';
+    if (this.settings.themeFocus === 'graceNotes') {
+      return this.scaledChance(this.settings.graceChance ?? 0, 0.9, 0.15, ramp ? 0.35 : 0.2, 0.88);
+    }
     return this.scaledChance(this.settings.graceChance ?? 0, 0.15, 0.8, ramp ? 0.5 : 0.25, ramp ? 0.6 : 0.5);
   }
 
@@ -233,7 +259,8 @@ export class MusicGenerator implements MusicSource {
       this.currentEventBeat = beat;
       this.currentEventDuration = duration;
       const notes = this.generateNotes();
-      if (beat > this.beat && duration >= 1 && this.rng.chance(graceChance)) {
+      const canGrace = duration >= 1 || (this.settings.themeFocus === 'graceNotes' && duration >= 0.5);
+      if (beat > this.beat && canGrace && this.rng.chance(graceChance)) {
         const graceNote = this.makeGraceNote(notes);
         if (graceNote) {
           events.push({
@@ -293,6 +320,10 @@ export class MusicGenerator implements MusicSource {
       } else if (style === 'syncopated') {
         if (p.syncopated) w *= 4.5;
         else if (p.level >= 2) w *= 0.65;
+      }
+      if (this.settings.themeFocus === 'blockyChords') {
+        if (p.durations.every((d) => d >= 1) && p.durations.every((d) => d <= 2)) w *= 2.5;
+        if (p.durations.filter((d) => d === 0.5).length >= 4) w *= 0.25;
       }
       return w;
     });
@@ -373,9 +404,8 @@ export class MusicGenerator implements MusicSource {
 
     if (
       this.settings.melodicStyle === 'tritone' &&
-      this.effectiveAccidentalChance() > 0 &&
       this.handNotes[clef] % 2 === 1 &&
-      this.rng.chance(0.8)
+      this.rng.chance(0.88)
     ) {
       const tri = this.pickTritoneTarget(clef);
       if (tri) return this.emitPickedHand(clef, tri.index, tri.alter);
@@ -392,12 +422,14 @@ export class MusicGenerator implements MusicSource {
     const [minMidi, maxMidi] = this.midiBounds;
     const last = this.last[clef];
     const maxLeap = this.effectiveMaxLeap();
+    const allowChromatic = this.effectiveAccidentalChance() > 0;
+    const alters: (Alter | null)[] = allowChromatic ? [null, -1, 0, 1] : [null];
     const opts: { index: number; alter: Alter | null }[] = [];
     for (let index = lo; index <= hi; index++) {
       if (last !== null && Math.abs(index - last) > maxLeap) continue;
       const base = pitchInKey(this.key, index);
       const step = pitchFromDiatonic(index).step;
-      for (const a of [null, -1, 0, 1] as (Alter | null)[]) {
+      for (const a of alters) {
         const pitch = a === null ? base : { ...base, alter: a };
         if (a !== null && (a === base.alter || isRareSpelling(step, a))) continue;
         const midi = pitchToMidi(pitch);
@@ -447,6 +479,8 @@ export class MusicGenerator implements MusicSource {
         return this.nextLamentDiatonic(clef, lo, hi);
       case 'pendulum':
         return this.nextPendulumDiatonic(clef, lo, hi);
+      case 'octaves':
+        return this.nextOctavesDiatonic(clef, lo, hi);
       default:
         return this.nextMelodyDiatonic(clef);
     }
@@ -530,7 +564,7 @@ export class MusicGenerator implements MusicSource {
       .filter((n) => n !== base && Math.abs(n - base) <= maxLeap && n >= lo && n <= hi && this.isValidDiatonicRaw(n));
     if (neighbors.length === 0) return base;
     const nb = this.rng.pick(neighbors);
-    const motif = this.rng.chance(0.55) ? [base, base, nb, base] : [base, nb, nb, base];
+    const motif = this.rng.chance(0.6) ? [base, base, base, nb] : [base, base, nb, nb];
     this.ostinatoState[clef] = { motif, pos: 1, repeatsLeft: this.rng.int(1, 2) };
     return base;
   }
@@ -657,6 +691,39 @@ export class MusicGenerator implements MusicSource {
       if (this.isValidDiatonic(clef, anchor - d, lo, hi)) candidates.push(anchor - d);
     }
     return candidates.length > 0 ? this.rng.pick(candidates) : this.nextMelodyDiatonic(clef);
+  }
+
+  private nextOctavesDiatonic(clef: Clef, lo: number, hi: number): number {
+    const st = this.octaveState[clef];
+    if (st && st.remaining > 0) {
+      const target = st.onHigh ? st.high : st.base;
+      st.onHigh = !st.onHigh;
+      st.remaining--;
+      if (this.isValidDiatonic(clef, target, lo, hi)) return target;
+      this.octaveState[clef] = null;
+    }
+
+    const maxLeap = this.effectiveMaxLeap();
+    const jump = maxLeap >= 7 ? 7 : Math.min(maxLeap, 4);
+    const base = this.nextMelodyDiatonic(clef);
+    const [minMidi, maxMidi] = this.midiBounds;
+    const fitsRaw = (idx: number) => {
+      if (idx < lo || idx > hi || !this.isValidDiatonicRaw(idx)) return false;
+      const m = pitchToMidi(pitchInKey(this.key, idx));
+      return m >= minMidi && m <= maxMidi;
+    };
+
+    const up = base + jump;
+    const down = base - jump;
+    if (fitsRaw(up)) {
+      this.octaveState[clef] = { base, high: up, onHigh: true, remaining: this.rng.int(2, 4) };
+      return base;
+    }
+    if (fitsRaw(down)) {
+      this.octaveState[clef] = { base, high: down, onHigh: true, remaining: this.rng.int(2, 4) };
+      return base;
+    }
+    return base;
   }
 
   private nextAtonalPick(clef: Clef): { index: number; alter: Alter | null } | null {
@@ -917,7 +984,9 @@ export class MusicGenerator implements MusicSource {
     let mult = 1;
 
     // 1. Classical repertoire motif guidance during Statement Bars (bars 1–2 of each 4-bar phrase)
-    if (this.motif && (clef === 'treble' || this.clefs.length === 1) && barIdx % 4 < 2) {
+    // Skip when an explicit signature melodicStyle is active so monster themes remain unmistakable.
+    const freeStyle = !this.settings.melodicStyle || this.settings.melodicStyle === 'free';
+    if (freeStyle && this.motif && (clef === 'treble' || this.clefs.length === 1) && barIdx % 4 < 2) {
       const motifStep = this.motif[this.motifCursor % this.motif.length];
       const targetRelDeg = (((5 + motifStep) % 7) + 7) % 7;
       if (relDeg === targetRelDeg) {
@@ -1071,6 +1140,8 @@ export class MusicGenerator implements MusicSource {
       shapes = size === 2 ? [[1]] : [[1, 2]];
     } else if (voicing === 'fifths') {
       shapes = size === 2 ? [[4], [4], [4], [4], [3], [7]] : [[4, 7], [2, 4]];
+    } else if (voicing === 'octaves') {
+      shapes = size === 2 ? [[7]] : [[4, 7], [2, 7]];
     } else if (voicing === 'triads') {
       shapes = size === 2 ? [[2], [2], [4], [5]] : [[2, 4], [2, 5], [3, 5]];
     } else {
@@ -1079,14 +1150,21 @@ export class MusicGenerator implements MusicSource {
     const direction = clef === 'treble' ? -1 : 1;
     const [lo, hi] = this.range(clef);
     const [minMidi, maxMidi] = this.midiBounds;
-    const valid = shapes.filter((shape) =>
-      shape.every((i) => {
-        const index = melody + direction * i;
-        if (index < lo - 2 || index > hi + 2) return false;
-        const midi = pitchToMidi(pitchInKey(this.key, index));
-        return midi >= minMidi && midi <= maxMidi;
-      }),
-    );
+    const filterShapes = (dir: number) =>
+      shapes.filter((shape) =>
+        shape.every((i) => {
+          const index = melody + dir * i;
+          if (index < lo - 2 || index > hi + 2) return false;
+          const midi = pitchToMidi(pitchInKey(this.key, index));
+          return midi >= minMidi && midi <= maxMidi;
+        }),
+      );
+    let chosenDir = direction;
+    let valid = filterShapes(direction);
+    if (valid.length === 0) {
+      valid = filterShapes(-direction);
+      chosenDir = -direction;
+    }
     if (valid.length === 0) return [melody];
     if (this.progression && valid.length > 1) {
       const barIdx = Math.floor(this.currentEventBeat / BEATS_PER_BAR);
@@ -1094,7 +1172,7 @@ export class MusicGenerator implements MusicSource {
       const shapeWeights = valid.map((shape) => {
         let w = 1;
         for (const i of shape) {
-          const deg = this.relKeyDegree(melody + direction * i);
+          const deg = this.relKeyDegree(melody + chosenDir * i);
           const ct = (((deg - chordDeg) % 7) + 7) % 7;
           if (ct === 0 || ct === 2 || ct === 4) w *= 2.4;
           else if (ct === 6 || ct === 5) w *= 1.15;
@@ -1102,9 +1180,9 @@ export class MusicGenerator implements MusicSource {
         }
         return w;
       });
-      return [melody, ...this.rng.weighted(valid, shapeWeights).map((i) => melody + direction * i)];
+      return [melody, ...this.rng.weighted(valid, shapeWeights).map((i) => melody + chosenDir * i)];
     }
-    return [melody, ...this.rng.pick(valid).map((i) => melody + direction * i)];
+    return [melody, ...this.rng.pick(valid).map((i) => melody + chosenDir * i)];
   }
 
   /** Accidentals last until the end of the bar, per staff position, like in printed music. */

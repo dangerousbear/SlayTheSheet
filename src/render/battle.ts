@@ -1,6 +1,13 @@
 import { type HeroClassId, heroClassById } from '../dungeon/classes';
 import { type Combat, type CombatEvent } from '../dungeon/combat';
-import type { BiomeBackdrop, FloorTheme, IntentKind, MonsterInstance, MonsterTrait } from '../dungeon/monsters';
+import {
+  type BiomeBackdrop,
+  type FloorTheme,
+  type IntentKind,
+  type MonsterInstance,
+  type MonsterTrait,
+  monsterThemeBadge,
+} from '../dungeon/monsters';
 import { createRng } from '../music/rng';
 import { drawHero, drawMonster } from './monsterArt';
 import {
@@ -1116,9 +1123,11 @@ export class BattleRenderer {
     const ctx = this.ctx;
     const pad = 7;
     const traits = this.monster.def.traits;
+    const themeBadge = monsterThemeBadge(this.monster.def);
     const intent = this.combat.currentIntent;
     const style = INTENT_STYLE[intent.kind];
-    const hasTraits = traits.length > 0;
+    const subtitleParts = [`${themeBadge.icon} ${themeBadge.label}`, ...traits.map((t) => TRAIT_BADGE[t])];
+    const hasTraits = subtitleParts.length > 0;
     const panelH = (hasTraits ? 71 : 58) + pad;
 
     ctx.save();
@@ -1175,7 +1184,7 @@ export class BattleRenderer {
       ctx.textBaseline = 'top';
       ctx.font = '600 10px system-ui, sans-serif';
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(traits.map((t) => TRAIT_BADGE[t]).join(' · '), x + pad, barY);
+      ctx.fillText(subtitleParts.join(' · '), x + pad, barY, bw);
       barY += 13;
     }
 
