@@ -118,6 +118,8 @@ export const HERO_CLASSES: readonly HeroClassDef[] = [
   },
 ];
 
+const HERO_CLASS_BY_ID = new Map<HeroClassId, HeroClassDef>(HERO_CLASSES.map((c) => [c.id, c]));
+
 export function heroClassById(id: HeroClassId | undefined): HeroClassDef {
-  return HERO_CLASSES.find((c) => c.id === id) ?? HERO_CLASSES[0];
+  return (id ? HERO_CLASS_BY_ID.get(id) : undefined) ?? HERO_CLASSES[0];
 }

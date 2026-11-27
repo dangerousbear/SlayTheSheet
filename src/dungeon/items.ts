@@ -59,8 +59,10 @@ export const FIGHT_ITEMS: readonly FightItemDef[] = [
   },
 ];
 
+const ITEM_BY_ID = new Map<FightItemId, FightItemDef>(FIGHT_ITEMS.map((it) => [it.id, it]));
+
 export function itemById(id: FightItemId): FightItemDef {
-  const found = FIGHT_ITEMS.find((it) => it.id === id);
+  const found = ITEM_BY_ID.get(id);
   if (!found) throw new Error(`Unknown fight item: ${id}`);
   return found;
 }

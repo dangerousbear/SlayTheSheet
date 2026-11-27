@@ -1,5 +1,5 @@
 import type { MonsterArt, MonsterDef } from '../dungeon/monsters';
-import type { Rng } from '../music/rng';
+import { hashString, type Rng } from '../music/rng';
 
 export type MonsterStageKind =
   | 'web'
@@ -95,15 +95,6 @@ const STAGE_PARTICLE_STYLE: Record<
   citadel: { shape: 'orb', drift: 'rise', baseCount: 26 },
 };
 
-function fnv1a(str: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
-
 function hexToRgba(hex: string, alpha: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return `rgba(255, 255, 255, ${alpha})`;
@@ -121,7 +112,7 @@ export function monsterStageProfile(def: MonsterDef): MonsterStageProfile {
   const tierBonus = def.tier === 'boss' ? 8 : def.tier === 'elite' ? 4 : 0;
   return {
     kind,
-    seed: fnv1a(def.id),
+    seed: hashString(def.id),
     accent: def.palette.accent,
     body: def.palette.body,
     eye: def.palette.eye,

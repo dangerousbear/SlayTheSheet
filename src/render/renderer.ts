@@ -116,6 +116,9 @@ interface Layout {
   pxPerBeat: number;
   piano: Rect | null;
   keys: PianoKey[];
+  rightFadeGrad: CanvasGradient;
+  hitLineGrad: CanvasGradient;
+  flowHitLineGrad: CanvasGradient;
 }
 
 interface Particle {
@@ -297,6 +300,19 @@ export class GameRenderer {
     const piano: Rect | null = pianoH
       ? { x: margin, y: this.height - pianoH - margin / 2, w: this.width - margin * 2, h: pianoH }
       : null;
+    const right = paper.x + paper.w;
+    const rightFadeGrad = this.ctx.createLinearGradient(right - 4 * s, 0, right, 0);
+    rightFadeGrad.addColorStop(0, 'rgba(251, 247, 238, 0)');
+    rightFadeGrad.addColorStop(1, 'rgba(251, 247, 238, 1)');
+
+    const hitSpan = s * 1.15;
+    const makeHitGrad = (rgb: string) => {
+      const grad = this.ctx.createLinearGradient(hitX - hitSpan, 0, hitX + hitSpan, 0);
+      grad.addColorStop(0, `rgba(${rgb}, 0)`);
+      grad.addColorStop(0.5, `rgba(${rgb}, 1)`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      return grad;
+    };
     return {
       paper,
       s,
@@ -309,6 +325,9 @@ export class GameRenderer {
       pxPerBeat,
       piano,
       keys: piano ? this.layoutKeys(piano) : [],
+      rightFadeGrad,
+      hitLineGrad: makeHitGrad('37, 99, 235'),
+      flowHitLineGrad: makeHitGrad('245, 179, 1'),
     };
   }
 
@@ -532,6 +551,14 @@ export class GameRenderer {
     if (this.layout.piano) this.drawPiano(this.layout.piano);
   }
 
+  private compactAlive<T extends { life: number }>(items: T[]): void {
+    let write = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].life > 0) items[write++] = items[i];
+    }
+    items.length = write;
+  }
+
   private updateEffects(dt: number): void {
     const gravity = this.layout.s * 0.0009;
     for (const p of this.particles) {
@@ -540,19 +567,19 @@ export class GameRenderer {
       p.y += p.vy * dt;
       p.vy += gravity * dt;
     }
-    this.particles = this.particles.filter((p) => p.life > 0);
+    this.compactAlive(this.particles);
     for (const t of this.texts) {
       t.life -= dt;
       t.y += t.vy * dt;
     }
-    this.texts = this.texts.filter((t) => t.life > 0);
+    this.compactAlive(this.texts);
     for (const r of this.rings) {
       r.life -= dt;
       r.r += (r.vr * dt) / 1000;
     }
-    this.rings = this.rings.filter((r) => r.life > 0);
+    this.compactAlive(this.rings);
     for (const g of this.ghosts) g.life -= dt;
-    this.ghosts = this.ghosts.filter((g) => g.life > 0);
+    this.compactAlive(this.ghosts);
     this.shake *= Math.pow(0.0025, dt / 1000);
     this.hitPulse *= Math.pow(0.004, dt / 1000);
     this.beatPulse *= Math.pow(0.002, dt / 1000);
@@ -633,12 +660,11 @@ export class GameRenderer {
     const pulse = Math.max(this.hitPulse, this.beatPulse * 0.6);
     const rgb = flow ? '245, 179, 1' : '37, 99, 235';
     const halfWidth = s * (0.9 + pulse * 0.35);
-    const gradient = ctx.createLinearGradient(L.hitX - halfWidth, 0, L.hitX + halfWidth, 0);
-    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
-    gradient.addColorStop(0.5, `rgba(${rgb}, ${0.12 + pulse * 0.2})`);
-    gradient.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = gradient;
+    ctx.save();
+    ctx.globalAlpha = 0.12 + pulse * 0.2;
+    ctx.fillStyle = flow ? L.flowHitLineGrad : L.hitLineGrad;
     ctx.fillRect(L.hitX - halfWidth, top, halfWidth * 2, bottom - top);
+    ctx.restore();
     ctx.strokeStyle = `rgba(${rgb}, ${0.45 + pulse * 0.4})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -694,10 +720,7 @@ export class GameRenderer {
     ctx.restore();
 
     // Fade notes in at the right edge.
-    const fade = ctx.createLinearGradient(right - 4 * s, 0, right, 0);
-    fade.addColorStop(0, 'rgba(251, 247, 238, 0)');
-    fade.addColorStop(1, 'rgba(251, 247, 238, 1)');
-    ctx.fillStyle = fade;
+    ctx.fillStyle = L.rightFadeGrad;
     ctx.fillRect(right - 4 * s, L.paper.y, 4 * s, L.paper.h);
   }
 

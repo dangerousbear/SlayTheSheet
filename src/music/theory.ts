@@ -166,6 +166,11 @@ export function pitchInKey(key: KeySignature, diatonic: number): Pitch {
   return { ...natural, alter: keyAlter(key, natural.step) };
 }
 
+/** Letter-name step (0 = C .. 6 = B) of the tonic of a major key signature. */
+export function tonicStep(key: KeySignature): number {
+  return (((key.fifths * 4) % 7) + 7) % 7;
+}
+
 // ---------------------------------------------------------------------------
 // Staff geometry
 // ---------------------------------------------------------------------------

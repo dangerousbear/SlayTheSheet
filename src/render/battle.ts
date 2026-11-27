@@ -137,6 +137,14 @@ export interface BattleStageInsets {
   right: number;
 }
 
+function compactAlive<T extends { life: number }>(items: T[]): void {
+  let write = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].life > 0) items[write++] = items[i];
+  }
+  items.length = write;
+}
+
 export class BattleRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
@@ -164,6 +172,10 @@ export class BattleRenderer {
   private readonly resizeObserver: ResizeObserver;
   private readonly unsubscribe: () => void;
   private readonly stageProfile: MonsterStageProfile;
+  private readonly heroPalette: ReturnType<typeof heroClassById>['palette'];
+  private readonly themeBadge: ReturnType<typeof monsterThemeBadge>;
+  private cachedStagePos: ReturnType<BattleRenderer['computeStagePositions']> | null = null;
+  private cachedStageRect: StageLayoutRect | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -178,6 +190,8 @@ export class BattleRenderer {
     this.ctx = ctx;
     this.lagHp = monster.maxHp;
     this.stageProfile = monsterStageProfile(monster.def);
+    this.heroPalette = heroClassById(this.heroClassId).palette;
+    this.themeBadge = monsterThemeBadge(this.monster.def);
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
@@ -197,6 +211,8 @@ export class BattleRenderer {
     this.height = Math.max(1, rect.height);
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
+    this.cachedStagePos = null;
+    this.cachedStageRect = null;
     this.backdropCache = this.buildBackdrop();
     this.initAmbient();
   }
@@ -250,15 +266,18 @@ export class BattleRenderer {
 
   setStageInsets(insets: BattleStageInsets): void {
     this.stageInsets = insets;
+    this.cachedStagePos = null;
+    this.cachedStageRect = null;
     if (this.width > 1 && this.height > 1) {
       this.backdropCache = this.buildBackdrop();
     }
   }
 
   private stageLayoutRect(): StageLayoutRect {
+    if (this.cachedStageRect) return this.cachedStageRect;
     const pos = this.stagePositions();
     const insets = this.stageInsets;
-    return {
+    const rect: StageLayoutRect = {
       w: this.width,
       h: this.height,
       horizonY: this.height * 0.75,
@@ -268,6 +287,8 @@ export class BattleRenderer {
       rightFlankW: insets ? insets.right : this.width * 0.42,
       topBandH: insets ? insets.top : 58,
     };
+    this.cachedStageRect = rect;
+    return rect;
   }
 
   /** Animates the monster casting an incoming note/chord onto the right edge of the sheet. */
@@ -297,6 +318,10 @@ export class BattleRenderer {
   }
 
   private stagePositions() {
+    return (this.cachedStagePos ??= this.computeStagePositions());
+  }
+
+  private computeStagePositions() {
     const w = this.width;
     const h = this.height;
     const insets = this.stageInsets;
@@ -391,7 +416,7 @@ export class BattleRenderer {
       fury: this.combat.hero.hp > 0 && this.furyActive,
       dying: this.heroDying,
       celebrate: this.heroCelebrate,
-      palette: heroClassById(this.heroClassId).palette,
+      palette: this.heroPalette,
     });
 
     drawMonster(ctx, this.monster.def.art, this.monster.def.palette, pos.monsterX, pos.baseY, monsterSize, {
@@ -724,19 +749,19 @@ export class BattleRenderer {
       p.y += p.vy * dt;
       p.vy += 0.0003 * dt;
     }
-    this.particles = this.particles.filter((p) => p.life > 0);
+    compactAlive(this.particles);
     for (const t of this.texts) {
       t.life -= dt;
       t.y += t.vy * dt;
     }
-    this.texts = this.texts.filter((t) => t.life > 0);
+    compactAlive(this.texts);
     for (const s of this.slashes) s.life -= dt;
-    this.slashes = this.slashes.filter((s) => s.life > 0);
+    compactAlive(this.slashes);
     for (const r of this.rings) {
       r.life -= dt;
       r.r += r.vr * dt;
     }
-    this.rings = this.rings.filter((r) => r.life > 0);
+    compactAlive(this.rings);
   }
 
   private buildBackdrop(): HTMLCanvasElement {
@@ -1123,7 +1148,7 @@ export class BattleRenderer {
     const ctx = this.ctx;
     const pad = 7;
     const traits = this.monster.def.traits;
-    const themeBadge = monsterThemeBadge(this.monster.def);
+    const themeBadge = this.themeBadge;
     const intent = this.combat.currentIntent;
     const style = INTENT_STYLE[intent.kind];
     const subtitleParts = [`${themeBadge.icon} ${themeBadge.label}`, ...traits.map((t) => TRAIT_BADGE[t])];

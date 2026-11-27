@@ -228,17 +228,10 @@ export const STARTER_RELICS: readonly RelicId[] = [
   'ledgerLens',
 ];
 
-export const LOCKED_RELICS: readonly RelicId[] = [
-  'furyPedal',
-  'phoenixFeather',
-  'metronomeShield',
-  'goldenClef',
-  'tempoCrown',
-  'resonantHeart',
-];
+const RELIC_BY_ID = new Map<RelicId, RelicDef>(RELICS.map((r) => [r.id, r]));
 
 export function relicById(id: RelicId): RelicDef {
-  const relic = RELICS.find((r) => r.id === id);
+  const relic = RELIC_BY_ID.get(id);
   if (!relic) throw new Error(`Unknown relic: ${id}`);
   return relic;
 }

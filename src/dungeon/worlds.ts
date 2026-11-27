@@ -340,10 +340,10 @@ export function worldIdForLegacyPreset(presetId?: string): WorldId {
   return LEGACY_PRESET_WORLD[presetId] ?? 'w1';
 }
 
+const WORLD_BY_ID = new Map<string, WorldDef>(WORLDS.map((w) => [w.id, w]));
+
 export function worldById(id: string): WorldDef {
-  const direct = WORLDS.find((w) => w.id === id);
-  if (direct) return direct;
-  return WORLDS.find((w) => w.id === worldIdForLegacyPreset(id)) ?? WORLDS[0];
+  return WORLD_BY_ID.get(id) ?? WORLD_BY_ID.get(worldIdForLegacyPreset(id)) ?? WORLDS[0];
 }
 
 export function nextWorldId(id: WorldId): WorldId | null {

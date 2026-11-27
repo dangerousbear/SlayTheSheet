@@ -11,6 +11,7 @@ import {
   pitchFromDiatonic,
   pitchInKey,
   pitchToMidi,
+  tonicStep,
 } from './theory';
 
 export interface StaffNote {
@@ -441,8 +442,7 @@ export class MusicGenerator implements MusicSource {
   }
 
   private relKeyDegree(index: number): number {
-    const tonicStep = (((this.key.fifths * 4) % 7) + 7) % 7;
-    return (((index - tonicStep) % 7) + 7) % 7;
+    return (((index - tonicStep(this.key)) % 7) + 7) % 7;
   }
 
   private isValidDiatonicRaw(index: number): boolean {

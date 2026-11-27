@@ -250,10 +250,6 @@ export const WORLDS: World[] = [
 
 export const ALL_STAGES: Stage[] = WORLDS.flatMap((w) => w.stages);
 
-export function stageById(id: string): Stage | undefined {
-  return ALL_STAGES.find((s) => s.id === id);
-}
-
 /** A stage unlocks once the previous stage has at least one star. */
 export function isStageUnlocked(stageId: string, stars: Record<string, number>): boolean {
   const index = ALL_STAGES.findIndex((s) => s.id === stageId);

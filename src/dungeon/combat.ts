@@ -1,7 +1,7 @@
 import { FLOW_MAX, type GameSession, type HitJudgment, SMALL_ERROR_REWARD_FACTOR } from '../game/session';
 import type { MusicSource, NoteEvent, StaffNote } from '../music/generator';
 import { matchesPrompt, type NotePrompt } from '../music/notePrompt';
-import { diatonicIndex, ledgerLines, pitchInKey, pitchToMidi, staffPosition } from '../music/theory';
+import { diatonicIndex, ledgerLines, pitchInKey, pitchToMidi, staffPosition, tonicStep } from '../music/theory';
 import type { BiomeId, MonsterInstance, MonsterIntent } from './monsters';
 import type { RelicId } from './relics';
 import type { HeroState } from './run';
@@ -155,8 +155,8 @@ export function createFinishingNoteEvent(
   variantIndex = 0,
 ): NoteEvent {
   const clef = source.clefs[0] ?? 'treble';
-  const tonicStep = ((source.key.fifths * 4) % 7 + 7) % 7;
-  const root = clef === 'bass' ? 17 + ((tonicStep - 3 + 7) % 7) : 28 + tonicStep;
+  const tonic = tonicStep(source.key);
+  const root = clef === 'bass' ? 17 + ((tonic - 3 + 7) % 7) : 28 + tonic;
   const maxRoot = clef === 'bass' ? 23 : 34;
 
   let indices: number[];

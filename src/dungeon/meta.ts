@@ -230,8 +230,10 @@ export function createDungeonProfile(): DungeonProfile {
   };
 }
 
+const UPGRADE_BY_ID = new Map<UpgradeId, UpgradeDef>(UPGRADES.map((u) => [u.id, u]));
+
 export function upgradeById(id: UpgradeId): UpgradeDef {
-  const def = UPGRADES.find((u) => u.id === id);
+  const def = UPGRADE_BY_ID.get(id);
   if (!def) throw new Error(`Unknown upgrade: ${id}`);
   return def;
 }

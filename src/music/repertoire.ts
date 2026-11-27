@@ -1,4 +1,5 @@
 import type { MonsterDef } from '../dungeon/monsters';
+import { hashString } from './rng';
 
 /**
  * A public-domain classical masterpiece motif adapted into key-relative minor scale
@@ -127,14 +128,7 @@ const BOSS_THEME_BY_ID: Record<string, string> = {
   'seraph-silence': 'swan-lake',
 };
 
-function hashId(str: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h >>> 0;
-}
+const CLASSICAL_THEME_BY_ID = new Map<string, ClassicalTheme>(CLASSICAL_THEMES.map((t) => [t.id, t]));
 
 /**
  * Selects a fitting public-domain classical theme for any monster encounter based on
@@ -143,7 +137,7 @@ function hashId(str: string): number {
 export function classicalThemeForMonster(def: MonsterDef): ClassicalTheme {
   const explicit = BOSS_THEME_BY_ID[def.id];
   if (explicit) {
-    const found = CLASSICAL_THEMES.find((t) => t.id === explicit);
+    const found = CLASSICAL_THEME_BY_ID.get(explicit);
     if (found) return found;
   }
 
@@ -169,10 +163,10 @@ export function classicalThemeForMonster(def: MonsterDef): ClassicalTheme {
   };
 
   const pool = byArt[def.art];
-  const h = hashId(def.id);
+  const h = hashString(def.id);
   if (pool && pool.length > 0) {
     const pickedId = pool[h % pool.length];
-    const found = CLASSICAL_THEMES.find((t) => t.id === pickedId);
+    const found = CLASSICAL_THEME_BY_ID.get(pickedId);
     if (found) return found;
   }
   return CLASSICAL_THEMES[h % CLASSICAL_THEMES.length];

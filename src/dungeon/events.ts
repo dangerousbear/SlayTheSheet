@@ -470,10 +470,12 @@ export const EVENTS: readonly DungeonEvent[] = [
   },
 ];
 
+const EVENT_BY_ID = new Map<string, DungeonEvent>(EVENTS.map((e) => [e.id, e]));
+
 export function eventsForBiome(biomeId: BiomeId): readonly DungeonEvent[] {
   return EVENTS.filter((e) => !e.biomes || e.biomes.includes(biomeId));
 }
 
 export function eventById(id: string): DungeonEvent {
-  return EVENTS.find((e) => e.id === id) ?? EVENTS[0];
+  return EVENT_BY_ID.get(id) ?? EVENTS[0];
 }

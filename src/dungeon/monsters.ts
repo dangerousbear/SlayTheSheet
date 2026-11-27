@@ -156,14 +156,6 @@ export interface BiomeDef {
   readonly bosses: readonly string[];
 }
 
-export interface FloorDef {
-  readonly name: string;
-  readonly theme: FloorTheme;
-  readonly normals: readonly string[];
-  readonly elites: readonly string[];
-  readonly boss: string;
-}
-
 export const MONSTERS: readonly MonsterDef[] = [
   // =========================================================================
   // Act I — Catacombs of Cacophony
@@ -2380,19 +2372,11 @@ export const BIOMES: readonly BiomeDef[] = [
 
 const DEFAULT_BIOME_BY_ACT: readonly BiomeId[] = ['catacombs', 'fungal', 'volcano'];
 
-export const FLOORS: readonly FloorDef[] = DEFAULT_BIOME_BY_ACT.map((id) => {
-  const b = BIOMES.find((biome) => biome.id === id)!;
-  return {
-    name: b.name,
-    theme: b.theme,
-    normals: b.normals,
-    elites: b.elites,
-    boss: b.bosses[0],
-  };
-});
+const BIOME_BY_ID = new Map<BiomeId, BiomeDef>(BIOMES.map((b) => [b.id, b]));
+const MONSTER_BY_ID = new Map<string, MonsterDef>(MONSTERS.map((m) => [m.id, m]));
 
 export function biomeById(id: BiomeId): BiomeDef {
-  const biome = BIOMES.find((b) => b.id === id);
+  const biome = BIOME_BY_ID.get(id);
   if (!biome) throw new Error(`Unknown biome: ${id}`);
   return biome;
 }
@@ -2421,7 +2405,7 @@ export function bossesForAct(act: number): MonsterDef[] {
 }
 
 export function monsterById(id: string): MonsterDef {
-  const def = MONSTERS.find((m) => m.id === id);
+  const def = MONSTER_BY_ID.get(id);
   if (!def) throw new Error(`Unknown monster: ${id}`);
   return def;
 }

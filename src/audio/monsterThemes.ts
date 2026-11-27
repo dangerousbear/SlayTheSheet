@@ -1,6 +1,7 @@
 import type { MonsterArt, MonsterDef } from '../dungeon/monsters';
 import type { MelodicStyle, RhythmStyle } from '../music/difficulty';
 import { classicalThemeForMonster } from '../music/repertoire';
+import { createRng, hashString } from '../music/rng';
 import type { BgmPercussion, BgmTheme } from './audio';
 
 /**
@@ -436,25 +437,6 @@ const ARP_PATTERNS: Record<MelodicStyle, readonly (readonly (number | null)[])[]
   ],
 };
 
-function fnv1a(text: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-}
-
-function makePrng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function progressionIndicesForArt(art: MonsterArt, tier: MonsterDef['tier']): readonly number[] {
   if (art === 'ghost' || art === 'toad' || art === 'siren' || art === 'spider') {
     return [1, 2, 5, 6, 8, 9, 10, 11];
@@ -521,8 +503,8 @@ function buildSignatureMelody(
  * have distinct, cohesive battle soundtracks locked to the active fight key signature.
  */
 export function bgmThemeForMonster(def: MonsterDef): BgmTheme {
-  const seed = fnv1a(def.id);
-  const next = makePrng(seed);
+  const rng = createRng(hashString(def.id));
+  const next = rng.next;
   const timbre = ART_TIMBRES[def.art];
   const melodicStyle: MelodicStyle = def.music?.melodicStyle ?? 'free';
   const rhythmStyle: RhythmStyle = def.music?.rhythmStyle ?? 'balanced';

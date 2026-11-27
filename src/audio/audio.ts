@@ -1,5 +1,5 @@
 import type { HitJudgment } from '../game/session';
-import { type KeySignature, pitchInKey, pitchToMidi } from '../music/theory';
+import { type KeySignature, pitchInKey, pitchToMidi, tonicStep } from '../music/theory';
 
 export type BgmStyle = 'explore' | 'practice' | 'battle' | 'boss';
 
@@ -71,8 +71,7 @@ function midiToFrequency(midi: number): number {
 }
 
 function degreeMidi(key: KeySignature, octave: number, offsetSteps: number): number {
-  const tonicStep = (((key.fifths * 4) % 7) + 7) % 7;
-  return pitchToMidi(pitchInKey(key, octave * 7 + tonicStep + offsetSteps));
+  return pitchToMidi(pitchInKey(key, octave * 7 + tonicStep(key) + offsetSteps));
 }
 
 function fitRegister(midi: number, lo: number, hi: number): number {

@@ -139,7 +139,6 @@ export const MAX_START_NODES = 4;
 export const POTION_HEAL = 35;
 export const MAX_POTIONS = 3;
 export const POTION_PRICE = 25;
-export const BASE_HERO_HP = 100;
 
 export function runWorld(run: Pick<RunState, 'worldId' | 'presetId'>): WorldDef {
   return worldById(run.worldId ?? worldIdForLegacyPreset(run.presetId));
